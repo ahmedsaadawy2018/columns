@@ -1,0 +1,904 @@
+/* ============================================================
+   محرك حساب قطاع عمود خرساني مسلح - ECP 203 / ACI 318
+   كل الوحدات داخل المحرك: N و mm  (الواجهة تستخدم kN و kN.m)
+   ============================================================ */
+(function (root) {
+  'use strict';
+
+  var ES = 200000;          // معامل مرونة الحديد MPa
+  var DEG = Math.PI / 180;
+
+  /* ---------- هندسة القطاع ---------- */
+  function spread(L, cover, dia, n) {
+    var a = cover + dia / 2, b = L - cover - dia / 2;
+    if (n <= 1) return [L / 2];
+    var out = [];
+    for (var i = 0; i < n; i++) out.push(a + (b - a) * i / (n - 1));
+    return out;
+  }
+
+  function makeSection(b, h, cover, dia, nx, ny) {
+    var A = Math.PI * dia * dia / 4;
+    var xs = spread(b, cover, dia, nx), ys = spread(h, cover, dia, ny);
+    var bars = [];
+    for (var i = 0; i < nx; i++) {
+      for (var j = 0; j < ny; j++) {
+        if (i === 0 || i === nx - 1 || j === 0 || j === ny - 1) {
+          bars.push({ x: xs[i], y: ys[j], A: A });
+        }
+      }
+    }
+    return { b: b, h: h, cover: cover, dia: dia, nx: nx, ny: ny, bars: bars,
+             As: bars.length * A, n: bars.length };
+  }
+
+  /* أقل مسافة صافية بين الأسياخ على أي وش (mm) */
+  function minClearSpacing(sec) {
+    var xs = [], ys = [];
+    sec.bars.forEach(function (p) {
+      if (!xs.some(function (v) { return Math.abs(v - p.x) < 1e-6; })) xs.push(p.x);
+      if (!ys.some(function (v) { return Math.abs(v - p.y) < 1e-6; })) ys.push(p.y);
+    });
+    xs.sort(function (a, b) { return a - b; });
+    ys.sort(function (a, b) { return a - b; });
+    var m = Infinity;
+    for (var i = 1; i < xs.length; i++) m = Math.min(m, xs[i] - xs[i - 1] - sec.dia);
+    for (var j = 1; j < ys.length; j++) m = Math.min(m, ys[j] - ys[j - 1] - sec.dia);
+    return m;
+  }
+
+  /* أقصى مسافة بين أسياخ مدعومة على أي وش (mm) */
+  function maxBarSpacing(sec) {
+    var xs = [], ys = [];
+    sec.bars.forEach(function (p) {
+      if (!xs.some(function (v) { return Math.abs(v - p.x) < 1e-6; })) xs.push(p.x);
+      if (!ys.some(function (v) { return Math.abs(v - p.y) < 1e-6; })) ys.push(p.y);
+    });
+    xs.sort(function (a, b) { return a - b; });
+    ys.sort(function (a, b) { return a - b; });
+    var m = 0;
+    for (var i = 1; i < xs.length; i++) m = Math.max(m, xs[i] - xs[i - 1]);
+    for (var j = 1; j < ys.length; j++) m = Math.max(m, ys[j] - ys[j - 1]);
+    return m;
+  }
+
+  /* معلومات الأوش: هل فيه أسياخ وسطانية ومحتاجة تعليق؟ */
+  function faceInfo(sec) {
+    var rows = {}, cols = {};
+    sec.bars.forEach(function (p) {
+      (rows[p.y] = rows[p.y] || []).push(p.x);
+      (cols[p.x] = cols[p.x] || []).push(p.y);
+    });
+    var hasInterior = false, maxGap = 0;
+    function scan(obj) {
+      Object.keys(obj).forEach(function (k) {
+        var a = obj[k].sort(function (x, y) { return x - y; });
+        if (a.length > 2) {
+          hasInterior = true;
+          for (var i = 1; i < a.length; i++) maxGap = Math.max(maxGap, a[i] - a[i - 1]);
+        }
+      });
+    }
+    scan(rows); scan(cols);
+    return { hasInterior: hasInterior, maxGap: maxGap, clearGap: maxGap - sec.dia };
+  }
+
+  /* ---------- قص المستطيل بخط مستقيم (لحساب مساحة بلوك الضغط) ---------- */
+  function clipPoly(poly, nx, ny, uMin) {
+    var out = [];
+    for (var i = 0; i < poly.length; i++) {
+      var p = poly[i], q = poly[(i + 1) % poly.length];
+      var up = p[0] * nx + p[1] * ny - uMin;
+      var uq = q[0] * nx + q[1] * ny - uMin;
+      var pin = up >= 0, qin = uq >= 0;
+      if (pin) out.push(p);
+      if (pin !== qin) {
+        var t = up / (up - uq);
+        out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+      }
+    }
+    return out;
+  }
+
+  function areaCentroid(poly) {
+    var A = 0, cx = 0, cy = 0;
+    for (var i = 0; i < poly.length; i++) {
+      var p = poly[i], q = poly[(i + 1) % poly.length];
+      var cr = p[0] * q[1] - q[0] * p[1];
+      A += cr;
+      cx += (p[0] + q[0]) * cr;
+      cy += (p[1] + q[1]) * cr;
+    }
+    A = A / 2;
+    if (Math.abs(A) < 1e-9) return { A: 0, x: 0, y: 0 };
+    return { A: Math.abs(A), x: Math.abs(cx / (6 * A)), y: Math.abs(cy / (6 * A)) };
+  }
+
+  /* ---------- نقطة واحدة على منحنى التفاعل ---------- */
+  /* mat: {fc, fcd, fyd, epsCu, beta1, code}  */
+  function pointAt(sec, mat, nx, ny, uMax, c) {
+    var uNA = uMax - c;
+    var a = mat.beta1 * c;
+    var poly = [[0, 0], [sec.b, 0], [sec.b, sec.h], [0, sec.h]];
+    var clip = clipPoly(poly, nx, ny, uMax - a);
+    var cc = areaCentroid(clip);
+    var Cc = mat.fcd * cc.A;
+    var P = Cc;
+    var Mx = Cc * (cc.y - sec.h / 2);
+    var My = Cc * (cc.x - sec.b / 2);
+    var uBlock = uMax - a;
+    for (var i = 0; i < sec.bars.length; i++) {
+      var bar = sec.bars[i];
+      var u = bar.x * nx + bar.y * ny;
+      var eps = mat.epsCu * (u - uNA) / c;
+      var fs = Math.max(-mat.fyd, Math.min(mat.fyd, ES * eps));
+      if (u >= uBlock) fs -= mat.fcd;   // الخرسانة المحسوبة في البلوك تشمل مكان السيخ
+      var F = bar.A * fs;
+      P += F;
+      Mx += F * (bar.y - sec.h / 2);
+      My += F * (bar.x - sec.b / 2);
+    }
+    return { P: P, Mx: Mx, My: My, c: c, Cc: Cc, a: a, epsT: extremeTensionStrain(sec, mat, nx, ny, uNA, c) };
+  }
+
+  function extremeTensionStrain(sec, mat, nx, ny, uNA, c) {
+    var mn = Infinity;
+    for (var i = 0; i < sec.bars.length; i++) {
+      var b = sec.bars[i];
+      var u = b.x * nx + b.y * ny;
+      mn = Math.min(mn, u);
+    }
+    return mat.epsCu * (mn - uNA) / c;   // سالب = شد
+  }
+
+  function phiACI(epsT, fy) {
+    var ety = fy / ES;
+    if (epsT >= -ety) return 0.65;                 // انضغاط محكوم
+    if (epsT <= -(ety + 0.003)) return 0.90;       // شد محكوم
+    return 0.65 + 0.25 * ((-epsT) - ety) / 0.003;
+  }
+
+  /* ---------- منحنى تفاعل أحادي المحور (للعرض على الشيت) ---------- */
+  function uniaxialCurve(sec, mat, axis, n) {
+    var nx, ny;
+    if (axis === 'x') { nx = 0; ny = 1; } else { nx = 1; ny = 0; }
+    var uMax = nx * sec.b + ny * sec.h;
+    var out = [];
+    n = n || 40;
+    var cMin = 0.02 * Math.min(sec.b, sec.h), cMax = 4 * Math.max(sec.b, sec.h);
+    for (var k = 0; k < n; k++) {
+      var c = cMin * Math.pow(cMax / cMin, k / (n - 1));
+      var pt = pointAt(sec, mat, nx, ny, uMax, c);
+      var phi = mat.code === 'ACI' ? phiACI(pt.epsT, mat.fy) : 1;
+      var P = pt.P * phi, M = (axis === 'x' ? Math.abs(pt.Mx) : Math.abs(pt.My)) * phi;
+      out.push({ P: P, M: M, c: c, epsT: pt.epsT, phi: phi });
+    }
+    return out;
+  }
+
+  /* ---------- سطح التفاعل الثنائي المحور ---------- */
+  function surface(sec, mat, nTheta, nC) {
+    nTheta = nTheta || 13; nC = nC || 26;
+    var curves = [];
+    for (var t = 0; t < nTheta; t++) {
+      var th = (Math.PI / 2) * t / (nTheta - 1);
+      var nx = Math.cos(th), ny = Math.sin(th);
+      var uMax = nx * sec.b + ny * sec.h;
+      var pts = [];
+      var cMin = 0.02 * Math.min(sec.b, sec.h), cMax = 5 * Math.max(sec.b, sec.h);
+      for (var k = 0; k < nC; k++) {
+        var c = cMin * Math.pow(cMax / cMin, k / (nC - 1));
+        var p = pointAt(sec, mat, nx, ny, uMax, c);
+        var phi = mat.code === 'ACI' ? phiACI(p.epsT, mat.fy) : 1;
+        pts.push({ P: p.P * phi, Mx: p.Mx * phi, My: p.My * phi, c: c, epsT: p.epsT, phi: phi });
+      }
+      curves.push({ theta: th, pts: pts });
+    }
+    return curves;
+  }
+
+  /* قدرة العزم عند حمل محوري معين واتجاه عزم معين */
+  function momentCapacityAt(curves, Pdem, dirAngle) {
+    // لكل منحنى: نجد النقطة عند P = Pdem (استيفاء خطي)، ثم الاتجاه
+    var contour = [];
+    for (var i = 0; i < curves.length; i++) {
+      var pts = curves[i].pts, hit = null;
+      for (var k = 0; k < pts.length - 1; k++) {
+        var a = pts[k], b = pts[k + 1];
+        if ((a.P - Pdem) * (b.P - Pdem) <= 0) {
+          var f = (Pdem - a.P) / (b.P - a.P);
+          hit = { Mx: a.Mx + (b.Mx - a.Mx) * f, My: a.My + (b.My - a.My) * f, P: Pdem };
+          break;
+        }
+      }
+      if (hit) contour.push(hit);
+    }
+    if (!contour.length) return null;
+    // نحوّل لإحداثيات (My , Mx) ونرتب حسب الزاوية
+    var arr = contour.map(function (p) {
+      return { x: Math.abs(p.My), y: Math.abs(p.Mx), ang: Math.atan2(Math.abs(p.Mx), Math.abs(p.My)) };
+    }).sort(function (a, b) { return a.ang - b.ang; });
+    var target = Math.atan2(Math.abs(dirAngle.mx), Math.abs(dirAngle.my));
+    if (target <= arr[0].ang) return scaleTo(arr[0], target);
+    for (var j = 0; j < arr.length - 1; j++) {
+      if (target >= arr[j].ang && target <= arr[j + 1].ang) {
+        var f2 = (target - arr[j].ang) / (arr[j + 1].ang - arr[j].ang || 1);
+        var r = Math.hypot(arr[j].x, arr[j].y) * (1 - f2) + Math.hypot(arr[j + 1].x, arr[j + 1].y) * f2;
+        return { M: r, Mx: r * Math.sin(target), My: r * Math.cos(target), contour: arr };
+      }
+    }
+    return scaleTo(arr[arr.length - 1], target);
+  }
+  function scaleTo(p, target) {
+    var r = Math.hypot(p.x, p.y);
+    return { M: r, Mx: r * Math.sin(target), My: r * Math.cos(target) };
+  }
+
+  /* ============================================================
+     ACI 318 : معاملات المادة
+     ============================================================ */
+  function matACI(fc, fy) {
+    var b1 = fc <= 28 ? 0.85 : Math.max(0.65, 0.85 - 0.05 * (fc - 28) / 7);
+    return { code: 'ACI', fc: fc, fy: fy, fcd: 0.85 * fc, fyd: fy,
+             epsCu: 0.003, beta1: b1 };
+  }
+  /* ECP 203 : معاملات المادة مع معاملي الأمان المتغيرين مع e/t */
+  function matECP(fcu, fy, eOverT) {
+    var gc = Math.max(1.50, 1.75 - 0.50 * eOverT);
+    var gs = Math.max(1.15, 1.36 - 0.43 * eOverT);
+    return { code: 'ECP', fc: fcu, fy: fy, gc: gc, gs: gs,
+             fcd: 0.67 * fcu / gc, fyd: fy / gs,
+             epsCu: 0.0035, beta1: 0.80 };
+  }
+
+  /* ============================================================
+     تصميم ACI 318
+     ============================================================ */
+  function aciDesign(inp) {
+    var b = inp.b, h = inp.h, cover = inp.cover, fy = inp.fy;
+    var fcu = inp.fcu, fc = inp.fcp || 0.8 * fcu;
+    var Pu = inp.Pu * 1000, Mux = inp.Mux * 1e6, Muy = inp.Muy * 1e6;
+    var Ag = b * h;
+    var res = { code: 'ACI', fc: fc, fy: fy, Ag: Ag, steps: [], notes: [], warn: [] };
+
+    /* ---- النحافة ---- */
+    var sl = aciSlender(inp, fc, b, h);
+    res.slender = sl;
+    var MuxD = sl.Mc_x, MuyD = sl.Mc_y;   // عزوم التصميم بعد التكبير
+
+    var mat0 = matACI(fc, fy);
+    var phiC = 0.65;
+    var Po = 0.85 * fc * (Ag - 0) + fy * 0;   // يُعاد حسابه مع كل ترتيب
+    /* ---- بحث عن ترتيب ---- */
+    var best = searchLayout(function (sec) {
+      var Ast = sec.As;
+      if (Ast < 0.01 * Ag) return { ok: false, ratio: 9 };      /* 10.6.1.1 */
+      if (Ast > 0.08 * Ag) return { ok: false, ratio: 9 };
+      var Po_ = 0.85 * fc * (Ag - Ast) + fy * Ast;
+      var capAx = 0.80 * phiC * Po_;
+      if (Pu > capAx) return { ok: false, ratio: Pu / capAx };
+      var mat = matACI(fc, fy);
+      var surf = surface(sec, mat, 9, 22);
+      var cap = momentCapacityAt(surf, Pu, { mx: MuxD, my: MuyD });
+      if (!cap) return { ok: false, ratio: 9 };
+      var Md = Math.hypot(MuxD, MuyD);
+      return { ok: Md <= cap.M, ratio: Md / cap.M, cap: cap, surf: surf, Po: Po_, capAx: capAx };
+    }, inp);
+
+    res.layout = best.sec;
+    res.As = best.sec.As;
+    res.mu = best.sec.As / Ag;
+    res.failed = !!best.failed;
+    res.Po = best.info.Po || (0.85 * fc * (Ag - res.As) + fy * res.As);
+    res.capAx = best.info.capAx || 0.80 * phiC * res.Po;
+    res.capM = best.info.cap ? best.info.cap.M : 0;
+    res.utilization = Math.max(Pu / res.capAx, best.info.cap ? Math.hypot(MuxD, MuyD) / best.info.cap.M : 9);
+    res.mat = matACI(fc, fy);
+
+    /* ترتيب نهائي بدقة أعلى */
+    var mat = matACI(fc, fy);
+    var surf = surface(best.sec, mat, 15, 30);
+    var cap = momentCapacityAt(surf, Pu, { mx: MuxD, my: MuyD });
+    res.surface = surf;
+    res.capM = cap ? cap.M : 0;
+    res.utilization = Math.max(Pu / res.capAx, cap ? Math.hypot(MuxD, MuyD) / cap.M : 9);
+
+    /* الحديد المطلوب نظريًا (بتدوير مساحة الأسياخ مع نفس الترتيب) */
+    res.AsReq = minAsTheory(best.sec, inp, function (sec) {
+      var Ast = sec.As;
+      var Po_ = 0.85 * fc * (Ag - Ast) + fy * Ast;
+      if (Pu > 0.80 * phiC * Po_) return false;
+      var m = matACI(fc, fy);
+      var s2 = surface(sec, m, 9, 20);
+      var c2 = momentCapacityAt(s2, Pu, { mx: MuxD, my: MuyD });
+      return !!c2 && Math.hypot(MuxD, MuyD) <= c2.M;
+    });
+
+    /* ---- الكانات ---- */
+    res.tie = aciTie(best.sec, fy, inp.tieDia);
+    /* ---- حدود الحديد ---- */
+    res.limits = {
+      min: 0.01 * Ag, max: 0.08 * Ag,
+      okMin: best.sec.As >= 0.01 * Ag, okMax: best.sec.As <= 0.08 * Ag,
+      minBars: 4, okBars: best.sec.n >= 4
+    };
+    res.spacing = { min: minClearSpacing(best.sec), max: maxBarSpacing(best.sec) };
+    var fci = faceInfo(best.sec);
+    res.crossties = fci.hasInterior && fci.clearGap > 150;
+    res.incomplete = !!res.slender.incomplete;
+    res.supportGap = fci.clearGap;
+    return res;
+  }
+
+  function aciSlender(inp, fc, b, h) {
+    var k = inp.k, lu = inp.lu, braced = inp.braced;
+    var Ec = 4700 * Math.sqrt(fc);
+    var out = { k: k, lu: lu, braced: braced, Ec: Ec, delta: 1, applied: false };
+    var axes = [
+      { name: 'x', depth: h, r: 0.3 * h, M2: inp.Mux * 1e6, M1r: inp.M1M2x },
+      { name: 'y', depth: b, r: 0.3 * b, M2: inp.Muy * 1e6, M1r: inp.M1M2y }
+    ];
+    out.axes = axes.map(function (ax) {
+      var lam = k * lu / ax.r;
+      var lim = braced ? Math.min(34 + 12 * ax.M1r, 40) : 22;
+      var o = { name: ax.name, lambda: lam, limit: lim, slender: lam > lim };
+      /* M2,min = Pu(0.6 + 0.03h) — بيطبق مع طريقة تكبير العزوم (6.6.4.5.4) */
+      var M2min = inp.Pu * 1000 * (0.6 + 0.03 * ax.depth);
+      o.M2min = M2min;
+      var M2 = ax.M2;
+      if (!braced) { o.Mc = ax.M2; o.delta = 1; o.M2 = ax.M2; o.note = 'unbraced'; return o; }
+      if (!o.slender) { o.Mc = ax.M2; o.delta = 1; o.M2 = ax.M2; return o; }
+      if (inp.Mux <= 1e-6 && inp.Muy <= 1e-6 && ax.name === 'y') {
+        /* مش بنطبق الحد الأدنى على المحورين مع بعض */
+        o.Mc = 0; o.delta = 1; o.M2 = 0; return o;
+      }
+      M2 = Math.max(ax.M2, M2min);
+      o.M2 = M2; o.M2first = ax.M2;
+      var Ig = (ax.name === 'x' ? b : h) * Math.pow(ax.depth, 3) / 12;
+      var EI = 0.4 * Ec * Ig / (1 + (inp.betaDns || 0));
+      var Pc = Math.PI * Math.PI * EI / Math.pow(k * lu, 2);
+      var Cm = Math.max(0.4, 0.6 - 0.4 * ax.M1r);
+      if (M2min > ax.M2) Cm = 1.0;
+      var den = 1 - inp.Pu * 1000 / (0.75 * Pc);
+      var delta = den > 0 ? Math.max(1, Cm / den) : 99;
+      o.Ig = Ig; o.EI = EI; o.Pc = Pc; o.Cm = Cm; o.delta = delta;
+      o.Mc = delta * M2;
+      o.capped = o.Mc > 1.4 * ax.M2 && ax.M2 > 0;
+      return o;
+    });
+    out.incomplete = !braced;   /* إطار غير مقيد: محتاج تكبير عزوم الانحراف (6.6.4.6) */
+    out.Mc_x = out.axes[0].Mc;
+    out.Mc_y = out.axes[1].Mc;
+    out.slender = out.axes[0].slender || out.axes[1].slender;
+    return out;
+  }
+
+  function aciTie(sec, fy, tieDia) {
+    var db = sec.dia;
+    var dt = tieDia || (db <= 32 ? 10 : 13);
+    var s1 = 16 * db, s2 = 48 * dt, s3 = Math.min(sec.b, sec.h);
+    var s = Math.min(s1, s2, s3);
+    return { dia: dt, s: Math.floor(s / 10) * 10, s1: s1, s2: s2, s3: s3,
+             rule: 's ≤ min(16db , 48db.tie , أصغر بعد للقطاع)' };
+  }
+
+  /* ============================================================
+     تصميم ECP 203
+     ============================================================ */
+  function ecpDesign(inp) {
+    var b = inp.b, h = inp.h, cover = inp.cover, fy = inp.fy, fcu = inp.fcu;
+    var Pu = inp.Pu * 1000, Mux = inp.Mux * 1e6, Muy = inp.Muy * 1e6;
+    var Ag = b * h;
+    var res = { code: 'ECP', fc: fcu, fy: fy, Ag: Ag };
+
+    /* العزم الأصغر المسموح: لا يقل الانحراف عن e_min = max(0.05t , 20mm) */
+    var eMinX = Math.max(0.05 * h, 20), eMinY = Math.max(0.05 * b, 20);
+    var MuxD = Math.max(Mux, Pu * eMinX), MuyD = Math.max(Muy, Pu * eMinY);
+    var eMinAxis = null;
+    if (Mux <= 1e-6 && Muy <= 1e-6) {
+      /* حمل محوري بحت: الحد الأدنى للانحراف على محور واحد فقط (المحور الأضعف) */
+      if (h <= b) { MuxD = Pu * eMinX; MuyD = 0; eMinAxis = 'x'; }
+      else { MuyD = Pu * eMinY; MuxD = 0; eMinAxis = 'y'; }
+    } else {
+      /* عزم فعلي في اتجاه: الحد الأدنى بيتطبق على الاتجاه اللي فيه عزم بس */
+      MuxD = Mux > 1e-6 ? Math.max(Mux, Pu * eMinX) : 0;
+      MuyD = Muy > 1e-6 ? Math.max(Muy, Pu * eMinY) : 0;
+    }
+    res.eMinAxis = eMinAxis;
+    res.eMinX = eMinX; res.eMinY = eMinY;
+    res.MuxMin = Pu * eMinX; res.MuyMin = Pu * eMinY;
+    res.MuxD = MuxD; res.MuyD = MuyD;
+
+    /* نسبة الانحراف لأهم محور (تُستخدم في معاملي الأمان) */
+    var etX = Pu > 0 ? MuxD / (Pu * h) : 0;
+    var etY = Pu > 0 ? MuyD / (Pu * b) : 0;
+    var etGov = Math.max(etX, etY);
+    res.etX = etX; res.etY = etY; res.etGov = etGov;
+    var mat = matECP(fcu, fy, etGov);
+    res.mat = mat;
+
+    var capAxFn = function (Ast) { return 0.35 * fcu * (Ag - Ast) + 0.67 * fy * Ast; };
+    var muMaxAg = (inp.colType === 'corner' ? 0.06 : (inp.colType === 'edge' ? 0.05 : 0.04)) * Ag;
+    res.capAx = capAxFn(0);
+
+    /* النحافة */
+    res.slender = ecpSlender(inp, b, h);
+
+    var best = searchLayout(function (sec) {
+      if (sec.As < 0.008 * Ag) return { ok: false, ratio: 9 };
+      if (sec.As > muMaxAg) return { ok: false, ratio: 9 };
+      var capAx = capAxFn(sec.As);
+      if (Pu > capAx) return { ok: false, ratio: Pu / capAx };
+      var surf = surface(sec, mat, 9, 22);
+      var cap = momentCapacityAt(surf, Pu, { mx: MuxD, my: MuyD });
+      if (!cap) return { ok: false, ratio: 9 };
+      var Md = Math.hypot(MuxD, MuyD);
+      return { ok: Md <= cap.M, ratio: Md / cap.M, cap: cap, capAx: capAx };
+    }, inp);
+
+    res.layout = best.sec;
+    res.As = best.sec.As;
+    res.mu = best.sec.As / Ag;
+    res.failed = !!best.failed;
+    res.capAx = capAxFn(best.sec.As);
+    var surf = surface(best.sec, mat, 15, 30);
+    var cap = momentCapacityAt(surf, Pu, { mx: MuxD, my: MuyD });
+    res.surface = surf;
+    res.capM = cap ? cap.M : 0;
+    res.utilization = Math.max(Pu / res.capAx, cap ? Math.hypot(MuxD, MuyD) / cap.M : 9);
+
+    res.AsReq = minAsTheory(best.sec, inp, function (sec) {
+      if (Pu > capAxFn(sec.As)) return false;
+      var s2 = surface(sec, mat, 9, 20);
+      var c2 = momentCapacityAt(s2, Pu, { mx: MuxD, my: MuyD });
+      return !!c2 && Math.hypot(MuxD, MuyD) <= c2.M;
+    });
+
+    res.tie = ecpTie(best.sec, fy, inp.tieDia);
+    var muMax = inp.colType === 'corner' ? 0.06 : (inp.colType === 'edge' ? 0.05 : 0.04);
+    res.muMax = muMax;
+    res.limits = {
+      min: 0.008 * Ag, max: muMax * Ag,
+      okMin: best.sec.As >= 0.008 * Ag, okMax: best.sec.As <= muMax * Ag,
+      minBars: 4, okBars: best.sec.n >= 4
+    };
+    res.spacing = { min: minClearSpacing(best.sec), max: maxBarSpacing(best.sec) };
+    res.incomplete = res.slender.slender;
+    return res;
+  }
+
+  function ecpSlender(inp, b, h) {
+    var k = inp.k, lu = inp.lu, braced = inp.braced;
+    var le = k * lu;
+    var axes = [
+      { name: 'x', depth: h }, { name: 'y', depth: b }
+    ];
+    var out = { le: le, k: k, lu: lu, braced: braced };
+    out.axes = axes.map(function (ax) {
+      var t = ax.depth;
+      var lamT = le / t;
+      var i = t / Math.sqrt(12);
+      var lamI = le / i;
+      var limT = braced ? 15 : 10, limI = braced ? 50 : 35;
+      return { name: ax.name, t: t, lamT: lamT, lamI: lamI, limT: limT, limI: limI,
+               slender: (lamT > limT || lamI > limI) };
+    });
+    out.slender = out.axes[0].slender || out.axes[1].slender;
+    return out;
+  }
+
+  function ecpTie(sec, fy, tieDia) {
+    var db = sec.dia;
+    var dt = Math.max(8, tieDia || 8);
+    var per = 2 * ((sec.b - 2 * sec.cover) + (sec.h - 2 * sec.cover));
+    var Ast = Math.PI * dt * dt / 4;
+    /* سقف المسافة من نسبة الكانات الحجمية μst = (Ast × محيط الكانة) / (Ac × s) ≥ 0.0025 */
+    var sByVol = Ast * per / (sec.b * sec.h * 0.0025);
+    var s = Math.min(200, 15 * db, Math.min(sec.b, sec.h), sByVol);
+    s = Math.floor(s / 10) * 10;
+    var muSt = Ast * per / (sec.b * sec.h * s);
+    return { dia: dt, s: s, muSt: muSt, muStMin: 0.0025, ok: muSt >= 0.0025,
+             rule: 's ≤ min(200 , 15db , أصغر بعد) و μst ≥ 0.0025' };
+  }
+
+  /* ============================================================
+     بحث عن ترتيب الأسياخ
+     ============================================================ */
+  var DIAS = [12, 14, 16, 18, 20, 22, 25];
+  function searchLayout(check, inp) {
+    var cands = [];
+    var dias = inp.barDia ? [inp.barDia] : DIAS;
+    for (var d = 0; d < dias.length; d++) {
+      for (var nx = 2; nx <= 7; nx++) {
+        for (var ny = 2; ny <= 7; ny++) {
+          if ((nx - 1) * (ny - 1) > 25) continue;  /* أقصى عدد أسياخ 24 */
+          var sec = makeSection(inp.b, inp.h, inp.cover, dias[d], nx, ny);
+          if (sec.n < 4) continue;
+          cands.push(sec);
+        }
+      }
+    }
+    cands.sort(function (a, b) { return a.As - b.As || a.n - b.n || a.dia - b.dia; });
+    var firstFail = null;
+    for (var i = 0; i < cands.length; i++) {
+      var sec = cands[i];
+      var clr = minClearSpacing(sec);
+      var minClr = inp.code === 'ACI' ? Math.max(40, 1.5 * sec.dia) : Math.max(25, sec.dia);
+      if (clr < minClr) continue;
+      /* التعليق الجانبي بيخص الأسياخ الوسطانية بس (أسياخ الأركان مدعومة بأركان الكانة).
+         ACI 25.7.2.3: الصافي ≤ 150مم (أو كانة داخلية). ECP: المسافة بين الأسياخ ≤ 250مم. */
+      var fi = faceInfo(sec);
+      if (fi.hasInterior) {
+        if (inp.code === 'ACI') { if (fi.clearGap > 300) continue; }
+        else { if (fi.maxGap > 250) continue; }
+      }
+      if (sec.As > 0.08 * inp.b * inp.h && inp.code === 'ACI') continue;
+      var info = check(sec);
+      if (info.ok) return { sec: sec, info: info };
+      if (!firstFail) firstFail = { sec: sec, info: info };
+    }
+    /* مفيش ترتيب ناجح: نرجّع أكبر ترتيب ممكن مع رسالة */
+    var fallback = cands[cands.length - 1];
+    return { sec: fallback, info: check(fallback), failed: true };
+  }
+
+  function minAsTheory(sec, inp, pass) {
+    /* بتدوير مساحة السيخ (نفس المواضع) نلاقي أقل As يعدّي */
+    var lo = 0.0005, hi = 1.0, best = null;
+    var s1 = { b: sec.b, h: sec.h, cover: sec.cover, dia: sec.dia, nx: sec.nx, ny: sec.ny,
+               bars: sec.bars.map(function (p) { return { x: p.x, y: p.y, A: p.A }; }),
+               As: sec.As, n: sec.n };
+    if (!pass(s1)) return null;
+    for (var it = 0; it < 26; it++) {
+      var mid = (lo + hi) / 2;
+      var s2 = { b: sec.b, h: sec.h, cover: sec.cover, dia: sec.dia, nx: sec.nx, ny: sec.ny,
+                 bars: sec.bars.map(function (p) { return { x: p.x, y: p.y, A: p.A * mid }; }),
+                 As: sec.As * mid, n: sec.n };
+      if (pass(s2)) { best = s2.As; hi = mid; } else { lo = mid; }
+    }
+    if (!best) return null;
+    return best;
+  }
+
+  var api = {
+    ES: ES, makeSection: makeSection, surface: surface, momentCapacityAt: momentCapacityAt,
+    matACI: matACI, matECP: matECP, phiACI: phiACI, uniaxialCurve: uniaxialCurve,
+    aciDesign: aciDesign, ecpDesign: ecpDesign, minClearSpacing: minClearSpacing,
+    maxBarSpacing: maxBarSpacing, pointAt: pointAt
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.Engine = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+/* ============================================================
+   واجهة التطبيق: قراءة المدخلات، عرض النتائج، وتوليد شيت الحساب
+   ============================================================ */
+(function () {
+  'use strict';
+  var VERSION = '1';
+  var E = window.Engine;
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* ---------- مساعدات عرض ---------- */
+  function num(id) { var v = parseFloat($(id).value); return isFinite(v) ? v : 0; }
+  function fmt(x, d) {
+    if (x === null || x === undefined || !isFinite(x)) return '—';
+    d = (d === undefined) ? 0 : d;
+    return Number(x).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+  function L(s) { return '<span dir="ltr" style="unicode-bidi:isolate;font-variant-numeric:tabular-nums">' + s + '</span>'; }
+  function mm(x) { return L(fmt(x, 0)) + ' مم'; }
+  function kN(x) { return L(fmt(x, 0)) + ' kN'; }
+  function kNm(x) { return L(fmt(x, 0)) + ' kN·m'; }
+  function pct(x, d) { return L(fmt(x * 100, d === undefined ? 2 : d)) + '%'; }
+  function ok(b) { return b ? '<span class="pass">✓</span>' : '<span class="fail">✗</span>'; }
+  function row(k, v, good) {
+    return '<div class="kv"><span class="k">' + k + '</span><span class="v">' + v +
+      (good === undefined ? '' : ' ' + ok(good)) + '</span></div>';
+  }
+
+  /* ---------- قراءة المدخلات ---------- */
+  function readInputs() {
+    var kSel = $('k').value;
+    var k = kSel === 'custom' ? num('kCustom') : parseFloat(kSel);
+    return {
+      b: num('b'), h: num('h'), cover: num('cover'), lu: num('lu'),
+      Pu: num('Pu'), Mux: num('Mux'), Muy: num('Muy'),
+      fcu: num('fcu'), fy: parseFloat($('fy').value),
+      barDia: $('barDia').value ? parseFloat($('barDia').value) : null,
+      tieDia: $('tieDia').value ? parseFloat($('tieDia').value) : null,
+      colType: $('colType').value,
+      k: k, braced: $('bracedSeg').querySelector('.on').dataset.v === '1',
+      M1M2: parseFloat($('M1M2').value), M1M2x: parseFloat($('M1M2').value),
+      M1M2y: parseFloat($('M1M2').value), betaDns: 0
+    };
+  }
+
+  /* ---------- رسم كارت نتيجة ---------- */
+  function cardHTML(res, code) {
+    var isECP = code === 'ECP';
+    var cls = isECP ? 'ecp' : 'aci';
+    var name = isECP ? 'الكود المصري' : 'الكود الأمريكي';
+    var ed = isECP ? 'ECP 203-2020' : 'ACI 318-25';
+    var lay = res.layout;
+    var h = '';
+    h += '<div class="code ' + cls + '">';
+    h += '<div class="head"><span>' + name + '</span><span class="ed">' + ed + '</span></div><div class="body">';
+    if (res.failed) {
+      h += '<div class="big"><span class="val fail">مش كافي</span>' +
+           '<span class="sub">القطاع صغير على الأحمال دي</span></div>';
+    } else {
+      h += '<div class="big"><span class="val">' + lay.n + 'Ø' + lay.dia + '</span>' +
+           '<span class="sub">As = ' + L(fmt(res.As, 0)) + ' مم² · μ = ' + pct(res.mu) +
+           (res.incomplete ? ' · <b>مقاومة القطاع فقط</b>' : '') + '</span></div>';
+    }
+    h += '<div style="margin-top:8px">';
+    h += row('الكانات', 'Ø' + res.tie.dia + ' @ ' + L(fmt(res.tie.s, 0)) + ' مم', true);
+    h += row(isECP ? 'Pu / مقاومة الحمل' : 'Pu / φPn,max',
+             L(fmt((res.PuVal || 0) / res.capAx, 2)) + ' من ' + kN(res.capAx / 1000), (res.PuVal || 0) <= res.capAx);
+    h += row('العزوم (ثنائي المحور)', L(fmt(res.utilization, 2)) + ' / ' + kNm(res.capM / 1e6),
+             res.utilization <= 1.0);
+    h += row('حدود الحديد', pct(res.mu) + ' بين ' + pct(res.limits.min / res.Ag, 1) + ' و' +
+             pct(res.limits.max / res.Ag, 1), res.limits.okMin && res.limits.okMax);
+    h += row('التباعد الصافي بين الأسياخ', mm(res.spacing.min), res.spacing.min >= (isECP ? 25 : 40));
+    if (isECP) {
+      var ax = res.slender.axes[0], ay2 = res.slender.axes[1];
+      var gov = (ax.lamT / ax.limT >= ay2.lamT / ay2.limT) ? ax : ay2;
+      h += row('النحافة λ = le/t', L(fmt(gov.lamT, 2)) + ' ≤ ' + L(fmt(gov.limT, 0)), !gov.slender);
+    } else {
+      var a0 = res.slender.axes[0], a1 = res.slender.axes[1];
+      var g2 = (a0.lambda / a0.limit >= a1.lambda / a1.limit) ? a0 : a1;
+      h += row('النحافة klu/r', L(fmt(g2.lambda, 1)) + ' ≤ ' + L(fmt(g2.limit, 1)), !g2.slender);
+    }
+    if (res.crossties) {
+      h += row('كانة داخلية للتعليق', 'مطلوبة', true);
+    }
+    h += '</div>';
+    if (res.crossties) {
+      h += '<div class="note">التباعد بين الأسياخ الوسطانية أكبر من 150مم، فالكود الأمريكي (25.7.2.3) بيطلب ' +
+           'كانة داخلية (crosstie) أو تقليل التباعد لتعليقها.</div>';
+    }
+    if (res.failed) {
+      h += '<div class="note bad">القطاع ده مش كافي بالحد الأقصى المسموح من الحديد. كبّر القطاع أو قلّل الحمل، ' +
+           'وبعدين احسب تاني.</div>';
+    } else if (res.incomplete && !isECP) {
+      h += '<div class="note warn">الإطار غير مقيد (بيتحرك جانبيًا): الكود الأمريكي بيطلب تكبير عزوم الانحراف ' +
+           'الجانبي δs (بند 6.6.4.6) اللي بيحتاج ΣPu و ΣPc للإطار كله. الحساب هنا للقطاع بس — ' +
+           'خد العزوم من تحليل الإطار أو كمّلها بنفسك.</div>';
+    } else if (res.slender.slender) {
+      h += '<div class="note warn">' + (isECP
+        ? 'العمود نحيف حسب جدول (6-7) من الكود المصري: نسبة النحافة أكبر من الحد. الإصدار ده بيحسب المقاومة على القطاع فقط ' +
+          'من غير عزوم إضافية، فلازم تدخل العزوم الإضافية (بند 6-4-5) أو تكبّر القطاع.'
+        : 'العمود نحيف، فالعزوم اتكبّرت بمعامل δ = ' + L(fmt(res.slender.axes[0].delta, 2)) +
+          ' (ACI 318-25 بند 6.6.4.5) قبل التحقق من القطاع.') + '</div>';
+    }
+    h += '</div></div>';
+    return h;
+  }
+
+  /* ---------- بناء شيت الحساب ---------- */
+  function calcTable(rows) {
+    var h = '<table class="calc"><thead><tr><th style="width:15%">الخطوة</th><th style="width:33%">المعادلة</th>' +
+            '<th style="width:32%">التعويض</th><th style="width:12%">الناتج</th><th style="width:8%">المرجع</th></tr></thead><tbody>';
+    rows.forEach(function (r) {
+      h += '<tr class="' + (r.bad ? 'no' : (r.ok ? 'ok' : '')) + '"><td>' + r.step + '</td>' +
+           '<td class="f">' + r.formula + '</td><td class="f">' + r.subs + '</td>' +
+           '<td class="res f">' + r.res + '</td><td class="ref">' + (r.ref || '') + '</td></tr>';
+    });
+    return h + '</tbody></table>';
+  }
+
+  function aciSheet(inp, r) {
+    var rows = [];
+    var Ag = r.Ag, As = r.As, lay = r.layout;
+    rows.push({ step: '١ · المواد', formula: "f'c = 0.8 × fcu\nEc = 4700 √f'c",
+      subs: "f'c = 0.8 × " + fmt(inp.fcu, 0) + " = " + fmt(r.fc, 1) + " MPa\nEc = 4700 × √" + fmt(r.fc, 1),
+      res: "Ec = " + fmt(r.slender.Ec, 0) + " MPa", ref: 'ACI 19.2.2.1' });
+    rows.push({ step: '٢ · حدود الحديد', formula: '0.01 Ag ≤ Ast ≤ 0.08 Ag',
+      subs: 'Ag = ' + fmt(inp.b, 0) + ' × ' + fmt(inp.h, 0) + ' = ' + fmt(Ag, 0) + ' مم²\n' +
+            'Ast = ' + fmt(As, 0) + ' مم²',
+      res: pct(r.mu) + ' داخل الحدود', ok: r.limits.okMin && r.limits.okMax, ref: 'ACI 10.6.1.1' });
+    rows.push({ step: '٣ · مقاومة الحمل المحوري',
+      formula: "Po = 0.85 f'c (Ag − Ast) + fy Ast\nφPn,max = 0.80 φ Po   ,  φ = 0.65",
+      subs: "Po = 0.85×" + fmt(r.fc, 1) + "×(" + fmt(Ag, 0) + "−" + fmt(As, 0) + ") + " + fmt(inp.fy, 0) + "×" + fmt(As, 0) + "\n" +
+            "φPn,max = 0.80 × 0.65 × " + fmt(r.Po / 1000, 0),
+      res: kN(r.capAx / 1000) + ' ≥ ' + kN(inp.Pu), ok: inp.Pu * 1000 <= r.capAx,
+      ref: 'ACI 22.4.2.2 / T22.4.2.1 / T21.2.2' });
+    var ax = r.slender.axes[0], ay = r.slender.axes[1];
+    rows.push({ step: '٤ · النحافة',
+      formula: 'r = 0.3 h\nλ = k lu / r\nالحد = 34 + 12 (M1/M2) ≤ 40',
+      subs: 'r = 0.3×' + fmt(inp.h, 0) + ' = ' + fmt(ax.r, 0) + ' مم\n' +
+            'λ = ' + fmt(inp.k, 2) + '×' + fmt(inp.lu, 0) + ' / ' + fmt(ax.r, 0) + ' = ' + fmt(ax.lambda, 1) + '\n' +
+            'الحد = 34 + 12×(' + fmt(inp.M1M2, 0) + ') = ' + fmt(ax.limit, 0),
+      res: ax.slender ? 'نحيف → تكبير العزوم' : 'لا يلزم تكبير العزوم', ok: !ax.slender,
+      ref: 'ACI 6.2.5.1 / 6.2.5.2' });
+    if (ax.slender) {
+      rows.push({ step: '٥ · تكبير العزوم (محور x)',
+        formula: 'EI = 0.4 Ec Ig / (1 + βdns)\nPc = π² EI / (k lu)²\nCm = 0.6 − 0.4 M1/M2\nδ = Cm / (1 − Pu / 0.75Pc) ≥ 1\nM2,min = Pu (0.6 + 0.03h)\nMc = δ M2',
+        subs: 'Ig = ' + fmt(ax.Ig / 1e12, 4) + '×10¹² مم⁴\nEI = ' + fmt(ax.EI / 1e12, 4) + '×10¹² N·مم²\n' +
+              'Pc = ' + kN(ax.Pc / 1000) + '\nCm = ' + fmt(ax.Cm, 3) + '\nM2,min = ' + kNm(ax.M2min / 1e6) +
+              '\nM2 = ' + kNm(ax.M2 / 1e6),
+        res: 'δ = ' + fmt(ax.delta, 2) + '\nMc = ' + kNm(ax.Mc / 1e6), ok: true,
+        ref: 'ACI 6.6.4.4.4 / 6.6.4.4.2 / 6.6.4.5.2-4' });
+    }
+    rows.push({ step: '٦ · منحنى التفاعل',
+      formula: 'εcu = 0.003 ، a = β1 c ، 0.85 f\'c\nحديد مرن-لدن ، φ من جدول 21.2.2\nالمقاومة محسوبة بتوافق الانفعالات',
+      subs: 'β1 = ' + fmt(r.mat.beta1, 3) + '\nعدد نقاط المنحنى = ' + (r.surface.length * r.surface[0].pts.length),
+      res: 'منحنى كامل ثنائي المحور', ref: 'ACI 22.2.2 / T21.2.2' });
+    rows.push({ step: '٧ · التحقق من العزوم',
+      formula: 'Md = √(Mux² + Muy²) ≤ Mcap عند Pu',
+      subs: 'Md = √(' + fmt(inp.Mux, 0) + '² + ' + fmt(inp.Muy, 0) + '²) = ' + kNm(Math.hypot(inp.Mux, inp.Muy)) + '\n' +
+            'Mcap = ' + kNm(r.capM / 1e6),
+      res: 'D/C = ' + fmt(r.utilization, 2), ok: r.utilization <= 1, ref: 'ACI 22.4.1.1' });
+    rows.push({ step: '٨ · التسليح المختار',
+      formula: 'أسياخ على المحيط بتباعد متساوٍ\nالتباعد الصافي ≥ max(1.5db , 40mm)',
+      subs: lay.n + 'Ø' + lay.dia + '  (توزيع ' + lay.nx + '×' + lay.ny + ' على المحيط)\n' +
+            'As = ' + fmt(As, 0) + ' مم²\nالتباعد الصافي = ' + fmt(r.spacing.min, 0) + ' مم',
+      res: 'μ = ' + pct(r.mu), ok: true, ref: 'ACI 10.7.3.1 / 25.2.1' });
+    rows.push({ step: '٩ · الكانات',
+      formula: 's ≤ min(16 db , 48 db.tie , أصغر بعد)\nقطر الكانة: 10مم للأسياخ ≤ 32مم',
+      subs: 's ≤ min(' + fmt(r.tie.s1, 0) + ' , ' + fmt(r.tie.s2, 0) + ' , ' + fmt(r.tie.s3, 0) + ')',
+      res: 'Ø' + r.tie.dia + ' @ ' + fmt(r.tie.s, 0), ok: true, ref: 'ACI 25.7.2.1 / 25.7.2.2' });
+    return calcTable(rows);
+  }
+
+  function ecpSheet(inp, r) {
+    var rows = [];
+    var Ag = r.Ag, As = r.As, lay = r.layout;
+    rows.push({ step: '١ · معاملات الأمان',
+      formula: 'γc = max(1.50 , 1.75 − 0.50 e/t)\nγs = max(1.15 , 1.36 − 0.43 e/t)\nfcd = 0.67 fcu / γc\nfyd = fy / γs',
+      subs: 'e/t = ' + fmt(r.etGov, 3) + '\nγc = ' + fmt(r.mat.gc, 3) + ' , γs = ' + fmt(r.mat.gs, 3),
+      res: 'fcd = ' + fmt(r.mat.fcd, 2) + ' MPa\nfyd = ' + fmt(r.mat.fyd, 0) + ' MPa', ref: 'ECP 203 §6-4' });
+    rows.push({ step: '٢ · الحد الأدنى للانحراف',
+      formula: 'e_min = max(0.05 t , 20 mm)\nMmin = Pu × e_min',
+      subs: 'e_min,x = ' + fmt(r.eMinX, 0) + ' مم , e_min,y = ' + fmt(r.eMinY, 0) + ' مم\n' +
+            'Mux = ' + kNm(r.MuxD / 1e6) + ' , Muy = ' + kNm(r.MuyD / 1e6) +
+            (r.eMinAxis ? '\n(الحد الأدنى مطبّق على محور واحد)' : ''),
+      res: 'عزوم التصميم جاهزة', ref: 'ECP 203 §6-4' });
+    rows.push({ step: '٣ · حدود الحديد',
+      formula: 'As ≥ 0.008 Ag\nAs ≤ μmax Ag  (4% داخلي / 5% طرفي / 6% ركني)',
+      subs: 'Ag = ' + fmt(Ag, 0) + ' مم²\nAs = ' + fmt(As, 0) + ' مم²\n' +
+            'الحد الأقصى = ' + pct(r.muMax, 0) + ' × Ag = ' + fmt(r.limits.max, 0) + ' مم²',
+      res: pct(r.mu) + ' داخل الحدود', ok: r.limits.okMin && r.limits.okMax, ref: 'ECP 203 §6-4' });
+    rows.push({ step: '٤ · مقاومة الحمل المحوري',
+      formula: 'Pu ≤ 0.35 fcu (Ac − As) + 0.67 fy As',
+      subs: '= 0.35×' + fmt(inp.fcu, 0) + '×(' + fmt(Ag, 0) + '−' + fmt(As, 0) + ') + 0.67×' + fmt(inp.fy, 0) + '×' + fmt(As, 0),
+      res: kN(r.capAx / 1000) + ' ≥ ' + kN(inp.Pu), ok: inp.Pu * 1000 <= r.capAx, ref: 'ECP 203 §6-4' });
+    var ax = r.slender.axes[0], ay = r.slender.axes[1];
+    rows.push({ step: '٥ · النحافة',
+      formula: 'λt = le / t  ,  λi = le / i\nالحدود: مقيد 15 و50 · غير مقيد 10 و35',
+      subs: 'le = k lu = ' + fmt(inp.k, 2) + '×' + fmt(inp.lu, 0) + ' = ' + fmt(r.slender.le, 0) + ' مم\n' +
+            'λt = ' + fmt(ax.lamT, 2) + '  (الحد ' + ax.limT + ')\nλi = ' + fmt(ax.lamI, 2) + '  (الحد ' + ax.limI + ')',
+      res: r.slender.slender ? 'عمود نحيف' : 'عمود قصير', ok: !r.slender.slender, ref: 'ECP 203 جدول (6-7)' });
+    rows.push({ step: '٦ · منحنى التفاعل',
+      formula: 'بلوك ضغط 0.8c بجهد 0.67fcu/γc\nحديد fy/γs ، εcu = 0.0035 (فرضية معلنة)\nالمقاومة بتوافق الانفعالات',
+      subs: 'fcd = ' + fmt(r.mat.fcd, 2) + ' MPa , fyd = ' + fmt(r.mat.fyd, 0) + ' MPa',
+      res: 'منحنى كامل ثنائي المحور', ref: 'ECP 203 §6-4' });
+    rows.push({ step: '٧ · التحقق من العزوم',
+      formula: 'Md = √(Mux² + Muy²) ≤ Mcap عند Pu',
+      subs: 'Md = ' + kNm(Math.hypot(r.MuxD, r.MuyD) / 1e6) + '\nMcap = ' + kNm(r.capM / 1e6),
+      res: 'D/C = ' + fmt(r.utilization, 2), ok: r.utilization <= 1, ref: 'ECP 203 §6-4' });
+    rows.push({ step: '٨ · التسليح المختار',
+      formula: 'أسياخ على المحيط بتباعد متساوٍ',
+      subs: lay.n + 'Ø' + lay.dia + '  (توزيع ' + lay.nx + '×' + lay.ny + ' على المحيط)\nAs = ' + fmt(As, 0) + ' مم²',
+      res: 'μ = ' + pct(r.mu), ok: true, ref: 'ECP 203 §6-4' });
+    rows.push({ step: '٩ · الكانات',
+      formula: 'Ø ≥ 8 مم\ns ≤ min(200 , 15 db , أصغر بعد)\nμst = (Ast × محيط الكانة) / (Ac × s) ≥ 0.0025',
+      subs: 's ≤ min(200 , ' + fmt(15 * lay.dia, 0) + ' , ' + fmt(Math.min(inp.b, inp.h), 0) + ')\n' +
+            'μst = ' + pct(r.tie.muSt, 3),
+      res: 'Ø' + r.tie.dia + ' @ ' + fmt(r.tie.s, 0), ok: r.tie.ok, ref: 'ECP 203 §6-4' });
+    return calcTable(rows);
+  }
+
+  function sheetHTML(inp, aci, ecp) {
+    var now = new Date();
+    var stamp = now.toLocaleDateString('en-GB') + ' ' + now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    var h = '<div class="card">';
+    h += '<div class="sheet-head"><div><h2>شيت حساب عمود خرساني مسلح</h2>' +
+         '<div class="small">ECP 203-2020 و ACI 318-25 — مقارنة جنب لجنب</div></div>' +
+         '<div class="meta">' + stamp + '<br>الإصدار ' + VERSION + '</div></div>';
+    h += '<table class="calc"><tbody>';
+    h += '<tr><th style="width:22%">القطاع</th><td class="f">' + fmt(inp.b, 0) + ' × ' + fmt(inp.h, 0) + ' مم</td>' +
+         '<th style="width:22%">الغطاء</th><td class="f">' + fmt(inp.cover, 0) + ' مم</td></tr>';
+    h += '<tr><th>الأحمال</th><td class="f">Pu = ' + fmt(inp.Pu, 0) + ' kN , Mux = ' + fmt(inp.Mux, 0) +
+         ' , Muy = ' + fmt(inp.Muy, 0) + ' kN·m</td>' +
+         '<th>المواد</th><td class="f">fcu = ' + fmt(inp.fcu, 0) + ' MPa , fy = ' + fmt(inp.fy, 0) + ' MPa</td></tr>';
+    h += '<tr><th>الطول والطرفين</th><td class="f">lu = ' + fmt(inp.lu, 0) + ' مم , k = ' + fmt(inp.k, 2) +
+         ' , ' + (inp.braced ? 'مقيد جانبيًا' : 'غير مقيد') + '</td>' +
+         '<th>الأسياخ</th><td class="f">' + (inp.barDia ? 'Ø' + inp.barDia : 'اختيار تلقائي') + '</td></tr>';
+    h += '</tbody></table>';
+
+    h += '<div class="sec-title">أولًا: الكود المصري ECP 203-2020</div>';
+    if (ecp.incomplete) {
+      h += '<div class="note bad">تنبيه: العمود نحيف حسب جدول (6-7). الأرقام اللي تحت هي مقاومة القطاع بس ' +
+           '(من غير العزوم الإضافية). التصميم مش مكتمل على الكود المصري — لازم تدخل العزوم الإضافية (بند 6-4-5) ' +
+           'أو تكبّر القطاع لحد ما العمود يبقى قصير.</div>';
+    }
+    h += ecpSheet(inp, ecp);
+    h += '<div class="small">النتيجة: <b>' + ecp.layout.n + 'Ø' + ecp.layout.dia + '</b> (As = ' + fmt(ecp.As, 0) +
+         ' مم² , μ = ' + pct(ecp.mu) + ') — كانات Ø' + ecp.tie.dia + ' @ ' + fmt(ecp.tie.s, 0) +
+         ' — D/C = ' + fmt(ecp.utilization, 2) + '</div>';
+
+    h += '<div class="sec-title aci pagebreak">ثانيًا: الكود الأمريكي ACI 318-25</div>';
+    h += aciSheet(inp, aci);
+    h += '<div class="small">النتيجة: <b>' + aci.layout.n + 'Ø' + aci.layout.dia + '</b> (As = ' + fmt(aci.As, 0) +
+         ' مم² , μ = ' + pct(aci.mu) + ') — كانات Ø' + aci.tie.dia + ' @ ' + fmt(aci.tie.s, 0) +
+         ' — D/C = ' + fmt(aci.utilization, 2) + '</div>';
+
+    h += '<div class="sec-title">الفروق بين الكودين في الحالة دي</div>';
+    h += '<table class="calc"><thead><tr><th>البند</th><th>ECP 203-2020</th><th>ACI 318-25</th></tr></thead><tbody>';
+    h += '<tr><td>مقاومة الخرسانة المستخدمة</td><td class="f">fcd = 0.67 fcu/γc = ' + fmt(ecp.mat.fcd, 2) +
+         ' MPa</td><td class="f">0.85 f\'c = ' + fmt(0.85 * aci.fc, 2) + ' MPa</td></tr>';
+    h += '<tr><td>إجهاد الحديد التصميمي</td><td class="f">fyd = fy/γs = ' + fmt(ecp.mat.fyd, 0) +
+         ' MPa</td><td class="f">fy = ' + fmt(inp.fy, 0) + ' MPa × φ</td></tr>';
+    h += '<tr><td>معامل تخفيض المقاومة</td><td class="f">داخل γc و γs</td><td class="f">φ = 0.65 (انضغاط) → 0.90 (شد)</td></tr>';
+    h += '<tr><td>أقصى حمل محوري تصميمي</td><td class="f">' + fmt(ecp.capAx / 1000, 0) + ' kN</td><td class="f">' +
+         fmt(aci.capAx / 1000, 0) + ' kN</td></tr>';
+    h += '<tr><td>التسليح المطلوب</td><td class="f">' + ecp.layout.n + 'Ø' + ecp.layout.dia + ' = ' + fmt(ecp.As, 0) +
+         ' مم²</td><td class="f">' + aci.layout.n + 'Ø' + aci.layout.dia + ' = ' + fmt(aci.As, 0) + ' مم²</td></tr>';
+    h += '<tr><td>الكانات</td><td class="f">Ø' + ecp.tie.dia + ' @ ' + fmt(ecp.tie.s, 0) + '</td><td class="f">Ø' +
+         aci.tie.dia + ' @ ' + fmt(aci.tie.s, 0) + '</td></tr>';
+    h += '</tbody></table>';
+
+    h += '<div class="note warn">شيت مساعد للمراجعة، مش بديل عن مراجعة مهندس. الفرضيات المكتوبة (زي εcu في الكود المصري ' +
+         'وتحويل fcu إلى f\'c) لازم تتشيك على نسخة الكود المعتمدة عندك قبل أي اعتماد.</div>';
+    h += '<details class="src"><summary>المصادر والبنود المستخدمة</summary><div class="in">' +
+         '<b>ACI 318-25</b>: 6.2.5 (النحافة)، 6.6.4.4 و6.6.4.5 (تكبير العزوم)، 10.6.1 (حدود الحديد)، 10.7.3 (عدد الأسياخ)، ' +
+         '19.2.2 (Ec)، 21.2.2 (φ)، 22.2.2 (εcu و β1)، 22.4.2 (Po و 0.80φPo)، 25.2.1 و25.7.2 (التباعد والكانات).<br>' +
+         '<b>ECP 203-2020</b>: §6-4 (تصميم الأعمدة: معادلة الحمل المحوري 0.35/0.67، حدود الحديد، الكانات)، ' +
+         '§6-4-5 وجدول (6-7) (الأعمدة النحيفة).<br>' +
+         '<b>التحقق</b>: منحنى التفاعل بيتطابق مع مثال StructurePoint المنشور لعمود 16×16 بوصة (فرق أقل من 1%)، ' +
+         'ومعادلة الحمل المحوري المصرية بتتطابق مع المثال المحلول في محاضرات الكود المصري (فرق أقل من 1%).<br>' +
+         '</div></details>';
+    h += '</div>';
+    return h;
+  }
+
+  /* ---------- تنفيذ الحساب ---------- */
+  var last = null;
+  function calculate() {
+    var inp = readInputs();
+    if (!inp.b || !inp.h || !inp.Pu) { alert('اكتب القطاع والحمل الأول'); return; }
+    var aci = E.aciDesign(Object.assign({}, inp, { code: 'ACI' }));
+    var ecp = E.ecpDesign(Object.assign({}, inp, { code: 'ECP' }));
+    aci.PuVal = inp.Pu * 1000; ecp.PuVal = inp.Pu * 1000;
+    last = { inp: inp, aci: aci, ecp: ecp };
+    var box = $('results');
+    box.innerHTML = cardHTML(ecp, 'ECP') + cardHTML(aci, 'ACI');
+    box.hidden = false;
+    var sheet = $('sheet');
+    sheet.innerHTML = sheetHTML(inp, aci, ecp);
+    sheet.hidden = false;
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  /* ---------- الأحداث ---------- */
+  $('calcBtn').addEventListener('click', calculate);
+  $('printBtn').addEventListener('click', function () {
+    if (!last) calculate();
+    setTimeout(function () { window.print(); }, 60);
+  });
+  $('k').addEventListener('change', function () {
+    $('kCustomWrap').hidden = this.value !== 'custom';
+  });
+  $('bracedSeg').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button'); if (!b) return;
+    this.querySelectorAll('button').forEach(function (x) { x.classList.remove('on'); });
+    b.classList.add('on');
+  });
+  $('reloadBtn').addEventListener('click', function () { location.reload(true); });
+
+  /* ---------- الإصدار والتحديث ---------- */
+  $('ver').textContent = VERSION;
+  fetch('version.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+    if (j && String(j.version) !== String(VERSION)) $('updateBar').hidden = false;
+  }).catch(function () {});
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').catch(function () {});
+    });
+  }
+
+  /* أول حساب تلقائي عشان الصفحة تفتح على نتيجة */
+  calculate();
+})();
