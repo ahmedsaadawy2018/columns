@@ -628,18 +628,18 @@
       h += '<div class="big"><span class="val fail">مش كافي</span>' +
            '<span class="sub">القطاع صغير على الأحمال دي</span></div>';
     } else {
-      h += '<div class="big"><span class="val">' + lay.n + 'Ø' + lay.dia + '</span>' +
-           '<span class="sub">As = ' + L(fmt(res.As, 0)) + ' مم² · μ = ' + pct(res.mu) +
+      h += '<div class="big"><span class="val">' + lay.n + ' Ø' + lay.dia + '</span>' +
+           '<span class="sub">' + L('As = ' + fmt(res.As, 0) + ' mm²  ·  μ = ' + fmt(res.mu * 100, 2) + '%') +
            (res.incomplete ? ' · <b>مقاومة القطاع فقط</b>' : '') + '</span></div>';
     }
     h += '<div style="margin-top:8px">';
-    h += row('الكانات', 'Ø' + res.tie.dia + ' @ ' + L(fmt(res.tie.s, 0)) + ' مم', true);
+    h += row('الكانات', L('Ø' + res.tie.dia + ' @ ' + fmt(res.tie.s, 0) + ' mm'), true);
     h += row(isECP ? 'Pu / مقاومة الحمل' : 'Pu / φPn,max',
              L(fmt((res.PuVal || 0) / res.capAx, 2)) + ' من ' + kN(res.capAx / 1000), (res.PuVal || 0) <= res.capAx);
     h += row('العزوم (ثنائي المحور)', L(fmt(res.utilization, 2)) + ' / ' + kNm(res.capM / 1e6),
              res.utilization <= 1.0);
-    h += row('حدود الحديد', pct(res.mu) + ' بين ' + pct(res.limits.min / res.Ag, 1) + ' و' +
-             pct(res.limits.max / res.Ag, 1), res.limits.okMin && res.limits.okMax);
+    h += row('حدود الحديد', L('μ = ' + fmt(res.mu * 100, 2) + '%   (' + fmt(res.limits.min / res.Ag * 100, 1) +
+             '% – ' + fmt(res.limits.max / res.Ag * 100, 1) + '%)'), res.limits.okMin && res.limits.okMax);
     h += row('التباعد الصافي بين الأسياخ', mm(res.spacing.min), res.spacing.min >= (isECP ? 25 : 40));
     if (isECP) {
       var ax = res.slender.axes[0], ay2 = res.slender.axes[1];
@@ -678,8 +678,9 @@
 
   /* ---------- بناء شيت الحساب ---------- */
   function calcTable(rows) {
-    var h = '<table class="calc"><thead><tr><th style="width:15%">الخطوة</th><th style="width:33%">المعادلة</th>' +
-            '<th style="width:32%">التعويض</th><th style="width:12%">الناتج</th><th style="width:8%">المرجع</th></tr></thead><tbody>';
+    var h = '<table class="calc"><colgroup><col style="width:17%"><col style="width:29%">' +
+            '<col style="width:27%"><col style="width:15%"><col style="width:12%"></colgroup>' +
+            '<thead><tr><th>الخطوة</th><th>المعادلة</th><th>التعويض</th><th>الناتج</th><th>المرجع</th></tr></thead><tbody>';
     rows.forEach(function (r) {
       h += '<tr class="' + (r.bad ? 'no' : (r.ok ? 'ok' : '')) + '"><td>' + r.step + '</td>' +
            '<td class="f">' + r.formula + '</td><td class="f">' + r.subs + '</td>' +

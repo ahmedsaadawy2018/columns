@@ -107,12 +107,12 @@ input[type=number]{direction:ltr;text-align:left;font-variant-numeric:tabular-nu
   border-bottom:2px solid var(--ink);padding-bottom:8px;margin-bottom:12px}
 .sheet-head h2{font-size:18px;margin:0}
 .sheet-head .meta{font-size:12px;color:var(--muted);text-align:left;direction:ltr}
-table.calc{width:100%;border-collapse:collapse;margin:10px 0 18px;font-size:13.5px}
-table.calc th,table.calc td{border:1px solid var(--line);padding:7px 9px;vertical-align:top;text-align:right}
+table.calc{width:100%;border-collapse:collapse;margin:10px 0 18px;font-size:13.5px;table-layout:fixed}
+table.calc th,table.calc td{border:1px solid var(--line);padding:7px 9px;vertical-align:top;text-align:right;overflow-wrap:break-word}
 table.calc th{background:var(--bg);font-size:12.5px;color:var(--muted);font-weight:700}
 table.calc td.f{font-family:"Cambria Math",Georgia,serif;direction:ltr;text-align:left;
   unicode-bidi:isolate;font-variant-numeric:tabular-nums;white-space:pre-wrap}
-table.calc td.ref{font-size:11.5px;color:var(--muted);white-space:nowrap}
+table.calc td.ref{font-size:11.5px;color:var(--muted)}
 table.calc tr.ok td.res{color:var(--ok);font-weight:700}
 table.calc tr.no td.res{color:var(--bad);font-weight:700}
 .sec-title{font-size:15px;font-weight:800;margin:18px 0 6px;padding-inline-start:9px;
