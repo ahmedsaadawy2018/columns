@@ -1,4 +1,4 @@
-var VERSION = '2';
+var VERSION = '3';
 var CACHE = 'columns-v' + VERSION;
 var ASSETS = [
   './',

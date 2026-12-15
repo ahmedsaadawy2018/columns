@@ -575,7 +575,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '2';
+  var VERSION = '3';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
