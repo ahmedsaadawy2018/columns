@@ -575,7 +575,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '1';
+  var VERSION = '2';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -628,7 +628,7 @@
       h += '<div class="big"><span class="val fail">مش كافي</span>' +
            '<span class="sub">القطاع صغير على الأحمال دي</span></div>';
     } else {
-      h += '<div class="big"><span class="val">' + lay.n + ' Ø' + lay.dia + '</span>' +
+      h += '<div class="big"><span class="val" dir="ltr">' + lay.n + ' Ø' + lay.dia + '</span>' +
            '<span class="sub">' + L('As = ' + fmt(res.As, 0) + ' mm²  ·  μ = ' + fmt(res.mu * 100, 2) + '%') +
            (res.incomplete ? ' · <b>مقاومة القطاع فقط</b>' : '') + '</span></div>';
     }
