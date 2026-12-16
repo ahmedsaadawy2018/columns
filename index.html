@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png" sizes="192x192">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="styles.css?v=12">
+<link rel="stylesheet" href="styles.css?v=13">
 </head>
 <body>
 
@@ -37,6 +37,27 @@
 
   <section class="card" id="inputs">
     <h2><span class="n">1</span> بيانات العمود</h2>
+    <details class="etabs" id="etabsBox">
+      <summary>استيراد أحمال من ETABS (CSV) — اختياري</summary>
+      <div class="in">
+        <div class="small">
+          مفيش ربط مباشر بـ ETABS — البرنامج مالوش API بنقرا منه، فالتطبيق بيقرا الجدول اللي بتصدّره:
+          Display &gt; Show Tables &gt; Analysis &gt; Element Forces - Columns، إما ملف CSV أو انسخ الجدول من الشاشة والصقه هنا.
+          الملف بيتقرا جوه المتصفح، ومش بيتبعت ولا بيتخزن في أي مكان.
+        </div>
+        <div class="actions">
+          <input type="file" id="etFile" accept=".csv,.txt,text/csv" hidden>
+          <button type="button" class="btn ghost" id="etPick">اختار ملف CSV</button>
+          <button type="button" class="btn ghost" id="etPasteBtn">الصق الجدول بدل الملف</button>
+        </div>
+        <div id="etPasteWrap" hidden>
+          <textarea id="etPaste" rows="6" placeholder="الصق الجدول زي ما هو من ETABS، بالعناوين"></textarea>
+          <div class="actions"><button type="button" class="btn" id="etParseBtn">اقرا الجدول</button></div>
+        </div>
+        <div id="etabsMsg" class="note" hidden></div>
+        <div id="etabsPanel" hidden></div>
+      </div>
+    </details>
     <div class="grid">
       <div class="f">
         <label for="b">العرض <b>b</b> <span class="hint">(مم)</span></label>
@@ -174,7 +195,7 @@
   </footer>
 </div>
 
-<script src="engine.js?v=12"></script>
-<script src="app.js?v=12"></script>
+<script src="engine.js?v=13"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>

@@ -604,7 +604,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '12';
+  var VERSION = '13';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -652,7 +652,7 @@
     var lay = res.layout;
     var h = '';
     h += '<div class="code ' + cls + '">';
-    h += '<div class="head"><span>' + name + '</span><span class="ed">' + ed + '</span></div><div class="body">';
+    h += '<div class="head"><span class="hn">' + (isECP ? '2' : '3') + '</span><span>' + name + '</span><span class="ed">' + ed + '</span></div><div class="body">';
     if (res.failed) {
       h += '<div class="big"><span class="val fail">مش كافي</span>' +
            '<span class="sub">القطاع صغير على الأحمال دي</span></div>';
@@ -863,6 +863,11 @@
     h += '<tr><th>الأحمال</th><td class="f">Pu = ' + fmt(inp.Pu, 0) + ' kN , Mux = ' + fmt(inp.Mux, 0) +
          ' , Muy = ' + fmt(inp.Muy, 0) + ' kN·m</td>' +
          '<th>المواد</th><td class="f">fcu = ' + fmt(inp.fcu, 0) + ' MPa , fy = ' + fmt(inp.fy, 0) + ' MPa</td></tr>';
+    if (ET.applied) {
+      h += '<tr><th>مصدر الأحمال</th><td class="f" colspan="3">ETABS — عمود ' + ET.applied.col +
+           ' · تركيبة ' + ET.applied.combo + ' · Station ' + fmt(ET.applied.sta, 0) +
+           ' (ربط المحاور: ' + (ET.applied.map === 'M3x' ? 'M3 ← Mux , M2 ← Muy' : 'M2 ← Mux , M3 ← Muy') + ')</td></tr>';
+    }
     h += '<tr><th>الطول والطرفين</th><td class="f">lu = ' + fmt(inp.lu, 0) + ' مم , k = ' + fmt(inp.k, 2) +
          ' , ' + (inp.braced ? 'مقيد جانبيًا' : 'غير مقيد') + '</td>' +
          '<th>الأسياخ</th><td class="f">' + (inp.barDia ? 'Ø' + inp.barDia : 'اختيار تلقائي') + '</td></tr>';
@@ -1193,7 +1198,275 @@
     });
   }
 
+  /* ============================================================
+     استيراد أحمال من ETABS — قراءة جدول Element Forces - Columns
+     (مفيش API لـ ETABS؛ بنقرا الجدول اللي البرنامج بيصدّره)
+     ============================================================ */
+  var ET = { rows: [], cols: [], units: null, unitNote: '', map: 'M3x', warnings: [], raw: '' };
+
+  function splitCSV(line, delim) {
+    var out = [], cur = '', q = false, i, c;
+    for (i = 0; i < line.length; i++) {
+      c = line.charAt(i);
+      if (q) {
+        if (c === '"') {
+          if (line.charAt(i + 1) === '"') { cur += '"'; i++; } else { q = false; }
+        } else { cur += c; }
+      } else if (c === '"') { q = true; }
+      else if (c === delim) { out.push(cur); cur = ''; }
+      else { cur += c; }
+    }
+    out.push(cur);
+    return out.map(function (s) { return s.trim(); });
+  }
+  function normH(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function unitN(u) {
+    return String(u || '').toLowerCase().replace(/\s+/g, '').replace(/[·•]/g, '.').replace(/[-–]/g, '.');
+  }
+  var UF = { 'kn': 1, 'tonf': 9.80665, 'tf': 9.80665, 'kgf': 0.00980665, 'kip': 4.4482216,
+             'kips': 4.4482216, 'lbf': 0.0044482216, 'n': 0.001 };
+  var UM = { 'kn.m': 1, 'tonf.m': 9.80665, 'tf.m': 9.80665, 'kgf.m': 0.00980665, 'kip.ft': 1.3558179,
+             'kip.in': 0.11298483, 'lbf.ft': 0.0013558179, 'n.m': 0.001, 'kn.mm': 0.001,
+             'tonf.mm': 0.00980665, 'n.mm': 1e-6 };
+  function numOrNull(s) {
+    var t = String(s == null ? '' : s).replace(/\s/g, '').replace(/,/g, '');
+    if (t === '' || t === '-' || t === '—') return null;
+    var v = parseFloat(t);
+    return isFinite(v) ? v : null;
+  }
+
+  function parseEtabs(text) {
+    var lines = String(text).replace(/\r/g, '').split('\n');
+    var hi = -1, delim = ',', i, k;
+    for (i = 0; i < lines.length && hi < 0; i++) {
+      var l = lines[i];
+      if (!l || (l.indexOf(',') < 0 && l.indexOf('\t') < 0 && l.indexOf(';') < 0)) continue;
+      var cands = [',', '\t', ';'];
+      for (k = 0; k < cands.length; k++) {
+        var cs = splitCSV(l, cands[k]).map(normH);
+        var hits = 0;
+        ['p', 'm2', 'm3', 'station'].forEach(function (h) { if (cs.indexOf(h) >= 0) hits++; });
+        if (cs.indexOf('outputcase') >= 0 || cs.indexOf('output case') >= 0 ||
+            cs.indexOf('load case/combo') >= 0) hits++;
+        if (hits >= 4) { hi = i; delim = cands[k]; break; }
+      }
+    }
+    if (hi < 0) {
+      return { ok: false, error: 'مش لاقي صف عناوين فيه P و M2 و M3 و Station. صدّر جدول ' +
+        'Display > Show Tables > Analysis > Element Forces - Columns (أو انسخه والصقه هنا).' };
+    }
+    var head = splitCSV(lines[hi], delim).map(normH);
+    function idx(names) {
+      for (var j = 0; j < head.length; j++) if (names.indexOf(head[j]) >= 0) return j;
+      return -1;
+    }
+    var cStory = idx(['story']), cLabel = idx(['column', 'label', 'unique name', 'uniquename']),
+        cCombo = idx(['outputcase', 'output case', 'load case/combo', 'combination']),
+        cType = idx(['casetype', 'case type']), cSta = idx(['station']),
+        cP = idx(['p']), cM2 = idx(['m2']), cM3 = idx(['m3']);
+    if (cP < 0 || cM2 < 0 || cM3 < 0 || cSta < 0) {
+      return { ok: false, error: 'الجدول ناقص: لازم يكون فيه أعمدة P و M2 و M3 و Station. اللي لقيتهم: ' +
+        splitCSV(lines[hi], delim).join(' · ') };
+    }
+    /* سطر الوحدات — ETABS بيحطه فوق العناوين، وبعض النسخ بتحطه تحتهم */
+    var unitRow = null, unitsAt = -1;
+    [hi - 1, hi + 1].forEach(function (cand) {
+      if (unitRow || cand < 0 || cand >= lines.length) return;
+      var ur = splitCSV(lines[cand], delim), known = 0, nums = 0;
+      ur.forEach(function (u) {
+        var n = unitN(u);
+        if (UF[n] || UM[n]) known++;
+        if (/^[-+]?\d/.test(u)) nums++;
+      });
+      if (known >= 2 && nums === 0) { unitRow = ur; unitsAt = cand; }
+    });
+    var uP = unitRow ? unitN(unitRow[cP]) : '', uM2 = unitRow ? unitN(unitRow[cM2]) : '',
+        uM3 = unitRow ? unitN(unitRow[cM3]) : '';
+    var units = { fP: UF[uP] || null, fM2: UM[uM2] || null, fM3: UM[uM3] || null,
+                  text: unitRow ? ((unitRow[cP] || '؟') + ' / ' + (unitRow[cM2] || '؟')) : '؟ / ؟' };
+    var warnings = [], rows = [], skipped = 0, tension = 0, blank = 0, noLoad = 0;
+    var seen = {};
+    for (i = hi + 1; i < lines.length; i++) {
+      if (i === unitsAt) continue;
+      var line = lines[i];
+      if (!line || !line.trim()) continue;
+      var c2 = splitCSV(line, delim);
+      if (/^\s*"?table:/i.test(line) || c2.length < head.length - 1) { skipped++; continue; }
+      var P = numOrNull(c2[cP]), M2 = numOrNull(c2[cM2]), M3 = numOrNull(c2[cM3]);
+      if (P === null && M2 === null && M3 === null) { noLoad++; continue; }
+      if (P === null || M2 === null || M3 === null) blank++;
+      var story = cStory >= 0 ? c2[cStory] : '';
+      var label = cLabel >= 0 ? c2[cLabel] : '';
+      var combo = cCombo >= 0 ? c2[cCombo] : '';
+      var ctype = cType >= 0 ? c2[cType] : '';
+      var sta = numOrNull(c2[cSta]);
+      if (P !== null && P < 0) tension++;
+      var key = story + '|' + label + '|' + combo + '|' + sta;
+      if (seen[key]) { warnings.push('سطر مكرر: ' + (story ? story + ' / ' : '') + (label || '') +
+                       ' — ' + (combo || '') + ' — Station ' + sta); continue; }
+      seen[key] = 1;
+      rows.push({ story: story, label: label, combo: combo, ctype: ctype, sta: sta,
+                  P: P === null ? 0 : P, M2: M2 === null ? 0 : M2, M3: M3 === null ? 0 : M3,
+                  blank: (P === null || M2 === null || M3 === null) });
+    }
+    if (!rows.length) return { ok: false, error: 'مفيش صفوف أحمال مقروءة بعد العناوين.' };
+    if (!units.fP || !units.fM2 || !units.fM3) {
+      warnings.push('الوحدات مش مقروءة من الملف — اختار الوحدات من القائمة تحت، والتطبيق هيحوّل لـ kN و kN·m.');
+    }
+    if (blank) warnings.push(blank + ' سطر فيه قيمة فاضية — اتحسبت صفر، راجعهم في ETABS.');
+    if (tension) warnings.push(tension + ' سطر فيه P سالب (شد). التصميم هنا للضغط بس، فالأحمال دي بتتقرا كمقدار مطلق — راجعها.');
+    if (noLoad) warnings.push(noLoad + ' سطر مفيهوش أي قيمة لـ P أو M2 أو M3 — اتخطى.');
+    if (skipped) warnings.push(skipped + ' سطر مش مفهوم واتخطى (عدد خانات مختلف أو عنوان جدول).');
+    /* قائمة الأعمدة */
+    var cols = [], cmap = {};
+    rows.forEach(function (r) {
+      var nm = (r.story ? r.story + ' / ' : '') + (r.label || 'عمود بدون اسم');
+      if (!cmap[nm]) { cmap[nm] = { name: nm, rows: [] }; cols.push(cmap[nm]); }
+      cmap[nm].rows.push(r);
+    });
+    return { ok: true, rows: rows, cols: cols, units: units, warnings: warnings, head: head };
+  }
+
+  function etUnitsSelect(id, label) {
+    return '<label class="small" style="display:inline-block;margin:6px 0">' + label + ' ' +
+      '<select id="' + id + '"><option value="kn">kN / kN·m</option>' +
+      '<option value="tonf">tonf / tonf·m</option><option value="kip">kip / kip·ft</option>' +
+      '<option value="kgf">kgf / kgf·m</option></select></label>';
+  }
+
+  function etEval(inp, r, map) {
+    var Mx = map === 'M3x' ? r.M3 : r.M2;
+    var My = map === 'M3x' ? r.M2 : r.M3;
+    var base = Object.assign({}, inp, { Pu: Math.abs(r.P), Mux: Math.abs(Mx), Muy: Math.abs(My) });
+    var a = E.aciDesign(base), e = E.ecpDesign(base);
+    return { ecp: e.failed ? 9 : e.utilization, aci: a.failed ? 9 : a.utilization,
+             Mx: Math.abs(Mx), My: Math.abs(My), Pu: Math.abs(r.P) };
+  }
+
+  function renderEtabs() {
+    var box = $('etabsPanel');
+    if (!box) return;
+    if (!ET.rows.length) { box.hidden = true; box.innerHTML = ''; return; }
+    var inp = readInputs();
+    var opts = ET.cols.map(function (c, i) { return '<option value="' + i + '">' + c.name + '</option>'; }).join('');
+    var ci = ET.selCol || 0;
+    var rows = ET.cols[ci].rows.slice();
+    var mapped = ET.rows.map(function () { return 0; });
+    var evald = rows.map(function (r) {
+      var u = etEval(inp, r, ET.map);
+      return { r: r, u: u, worst: Math.max(u.ecp, u.aci) };
+    });
+    evald.sort(function (a, b) { return b.worst - a.worst; });
+    var gov = evald[0];
+    ET.gov = gov;
+    var show = evald.slice(0, 20);
+    var h = '';
+    h += '<div class="kv"><span class="k">الملف اتقري</span><span class="v">' + L(fmt(ET.rows.length, 0)) +
+         ' سطر · ' + L(fmt(ET.cols.length, 0)) + ' عمود · وحدات: ' + L(ET.units.text) + '</span></div>';
+    h += '<div class="f" style="margin:10px 0"><label for="etCol">العمود</label>' +
+         '<select id="etCol">' + opts + '</select></div>';
+    h += '<div class="f" style="margin:10px 0"><label for="etMap">ربط المحاور (ETABS ← التطبيق)</label>' +
+         '<select id="etMap"><option value="M3x"' + (ET.map === 'M3x' ? ' selected' : '') +
+         '>M3 ← Mux (حول المحور القوي) و M2 ← Muy</option>' +
+         '<option value="M2x"' + (ET.map === 'M2x' ? ' selected' : '') +
+         '>M2 ← Mux (حول المحور الضعيف) و M3 ← Muy</option></select></div>';
+    h += '<table class="ett"><thead><tr><th>التركيبة</th><th>Station (مم)</th><th>P (kN)</th><th>M2 (kN·m)</th>' +
+         '<th>M3 (kN·m)</th><th>ECP</th><th>ACI</th></tr></thead><tbody>';
+    show.forEach(function (e2) {
+      var isGov = e2 === gov;
+      h += '<tr' + (isGov ? ' class="gov"' : '') + '><td>' + (e2.r.combo || '—') + (isGov ? ' <b>← الحاكمة</b>' : '') +
+           '</td><td class="f">' + L(fmt(e2.r.sta === null ? 0 : e2.r.sta, 0)) + '</td><td class="f">' + L(fmt(e2.u.Pu, 0)) +
+           '</td><td class="f">' + L(fmt(e2.u.My, 0)) + '</td><td class="f">' + L(fmt(e2.u.Mx, 0)) +
+           '</td><td class="f">' + L(fmt(e2.u.ecp, 2)) + '</td><td class="f">' + L(fmt(e2.u.aci, 2)) + '</td></tr>';
+    });
+    h += '</tbody></table>';
+    if (evald.length > show.length) {
+      h += '<div class="small">بيعرض أعلى ' + show.length + ' تركيبة من أصل ' + evald.length +
+           ' (المرتبة بالاستغلال).</div>';
+    }
+    h += '<div class="note">الحاكمة: <b>' + (gov.r.combo || '—') + '</b> عند Station ' +
+         L(fmt(gov.r.sta === null ? 0 : gov.r.sta, 0)) + ' — ' + L('Pu = ' + fmt(gov.u.Pu, 0) + ' kN') + ' ، ' +
+         L('Mux = ' + fmt(gov.u.Mx, 0) + ' kN·m') + ' ، ' + L('Muy = ' + fmt(gov.u.My, 0) + ' kN·m') +
+         '. الاستغلال: ECP ' + L(fmt(gov.u.ecp, 2)) + ' / ACI ' + L(fmt(gov.u.aci, 2)) +
+         '. الترتيب بيتم بحساب التصميم لكل تركيبة، مش بأكبر حمل محوري لوحده.</div>';
+    h += '<div class="actions" style="margin-top:8px"><button type="button" class="btn" id="etApply">' +
+         'استخدم الحمل الحاكم ده</button></div>';
+    if (ET.warnings.length) {
+      h += '<div class="note warn"><b>راجع دي:</b><ul class="tight">' +
+           ET.warnings.map(function (w) { return '<li>' + w + '</li>'; }).join('') + '</ul></div>';
+    }
+    box.innerHTML = h;
+    box.hidden = false;
+    $('etCol').value = String(ci);
+    $('etCol').addEventListener('change', function () { ET.selCol = parseInt(this.value, 10) || 0; renderEtabs(); });
+    $('etMap').addEventListener('change', function () { ET.map = this.value; renderEtabs(); });
+    $('etApply').addEventListener('click', function () {
+      $('Pu').value = Math.round(gov.u.Pu);
+      $('Mux').value = Math.round(gov.u.Mx * 10) / 10;
+      $('Muy').value = Math.round(gov.u.My * 10) / 10;
+      ET.applied = { col: ET.cols[ci].name, combo: gov.r.combo || '—',
+                     sta: gov.r.sta === null ? 0 : gov.r.sta, map: ET.map };
+      calculate();
+      $('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+
+  function loadEtabs(text) {
+    var msg = $('etabsMsg');
+    var res = parseEtabs(text);
+    if (!res.ok) {
+      ET = { rows: [], cols: [], units: null, unitNote: '', map: ET.map || 'M3x', warnings: [], raw: '' };
+      $('etabsPanel').hidden = true;
+      msg.hidden = false;
+      msg.className = 'note bad';
+      msg.textContent = res.error;
+      return;
+    }
+    ET = { rows: res.rows, cols: res.cols, units: res.units, warnings: res.warnings.slice(), map: ET.map || 'M3x',
+           selCol: 0, raw: text, head: res.head };
+    msg.hidden = true;
+    if (!res.units.fP || !res.units.fM2 || !res.units.fM3) {
+      /* وحدات مش معروفة: نعرض اختيار ونعيد التحويل على أساسه */
+      var box = $('etabsPanel');
+      box.innerHTML = '<div class="note warn">الوحدات مش مقروءة من الملف. اختار الوحدات اللي صدّرت بيها الجدول:</div>' +
+        etUnitsSelect('etUnits', 'الوحدات') +
+        '<div class="actions"><button type="button" class="btn" id="etUnitsOk">طبّق الوحدات</button></div>';
+      box.hidden = false;
+      $('etUnitsOk').addEventListener('click', function () {
+        var v = $('etUnits').value;
+        var f = v === 'tonf' ? 9.80665 : v === 'kip' ? 4.4482216 : v === 'kgf' ? 0.00980665 : 1;
+        var fm = v === 'kip' ? 1.3558179 : f;
+        ET.rows.forEach(function (r) { r.P *= f; r.M2 *= fm; r.M3 *= fm; });
+        ET.units = { fP: 1, fM2: 1, fM3: 1, text: (v === 'tonf' ? 'tonf / tonf·m' : v === 'kip' ? 'kip / kip·ft' :
+                     v === 'kgf' ? 'kgf / kgf·m' : 'kN / kN·m') + ' (مختارة يدوي)' };
+        renderEtabs();
+      });
+      return;
+    }
+    ET.rows.forEach(function (r) { r.P *= res.units.fP; r.M2 *= res.units.fM2; r.M3 *= res.units.fM3; });
+    renderEtabs();
+  }
+
   /* ---------- الأحداث ---------- */
+  $('etPick').addEventListener('click', function () { $('etFile').click(); });
+  $('etFile').addEventListener('change', function () {
+    var f = this.files && this.files[0];
+    if (!f) return;
+    var rd = new FileReader();
+    rd.onload = function () { loadEtabs(String(rd.result)); };
+    rd.readAsText(f, 'utf-8');
+    this.value = '';
+  });
+  $('etPasteBtn').addEventListener('click', function () {
+    var w = $('etPasteWrap');
+    w.hidden = !w.hidden;
+    if (!w.hidden) $('etPaste').focus();
+  });
+  $('etParseBtn').addEventListener('click', function () {
+    var t = $('etPaste').value.trim();
+    if (!t) { alert('الصق الجدول الأول'); return; }
+    loadEtabs(t);
+  });
   $('calcBtn').addEventListener('click', calculate);
   $('printBtn').addEventListener('click', function () {
     if (!last) calculate();
