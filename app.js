@@ -575,7 +575,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '3';
+  var VERSION = '4';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -676,6 +676,17 @@
     return h;
   }
 
+
+  /* يمنع فصل الرقم عن وحدته عند لف السطر */
+  var UNITS = ['kN·m','kN.m','kN','MPa','N·mm²','mm²','مم²','مم','%','×10¹²'];
+  function nu(s) {
+    if (s === null || s === undefined) return '';
+    var t = String(s);
+    t = t.replace(/([\d\u0660-\u0669][\d,\.\u0660-\u0669]*)\s*(kN·m|kN\.m|kN|MPa|mm²|مم²|مم|%)/g,
+      function (m, num, unit) { return '<span class="nu">' + num + '\u00A0' + unit + '</span>'; });
+    return t;
+  }
+
   /* ---------- بناء شيت الحساب ---------- */
   function calcTable(rows) {
     var h = '<table class="calc"><colgroup><col style="width:17%"><col style="width:29%">' +
@@ -683,8 +694,8 @@
             '<thead><tr><th>الخطوة</th><th>المعادلة</th><th>التعويض</th><th>الناتج</th><th>المرجع</th></tr></thead><tbody>';
     rows.forEach(function (r) {
       h += '<tr class="' + (r.bad ? 'no' : (r.ok ? 'ok' : '')) + '"><td>' + r.step + '</td>' +
-           '<td class="f">' + r.formula + '</td><td class="f">' + r.subs + '</td>' +
-           '<td class="res f">' + r.res + '</td><td class="ref">' + (r.ref || '') + '</td></tr>';
+           '<td class="f">' + nu(r.formula) + '</td><td class="f">' + nu(r.subs) + '</td>' +
+           '<td class="res f">' + nu(r.res) + '</td><td class="ref">' + (r.ref || '') + '</td></tr>';
     });
     return h + '</tbody></table>';
   }
@@ -799,7 +810,7 @@
          '<div class="small">ECP 203-2020 و ACI 318-25 — مقارنة جنب لجنب</div></div>' +
          '<div class="meta">' + stamp + '<br>الإصدار ' + VERSION + '</div></div>';
     h += '<table class="calc"><tbody>';
-    h += '<tr><th style="width:22%">القطاع</th><td class="f">' + fmt(inp.b, 0) + ' × ' + fmt(inp.h, 0) + ' مم</td>' +
+    h += '<tr><th style="width:22%">القطاع</th><td class="f">' + fmt(inp.b, 0) + ' × ' + fmt(inp.h, 0) + '&nbsp;مم</td>' +
          '<th style="width:22%">الغطاء</th><td class="f">' + fmt(inp.cover, 0) + ' مم</td></tr>';
     h += '<tr><th>الأحمال</th><td class="f">Pu = ' + fmt(inp.Pu, 0) + ' kN , Mux = ' + fmt(inp.Mux, 0) +
          ' , Muy = ' + fmt(inp.Muy, 0) + ' kN·m</td>' +
