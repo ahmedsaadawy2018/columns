@@ -604,7 +604,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '14';
+  var VERSION = '15';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -1374,16 +1374,22 @@
          '>M3 ← Mux (حول المحور القوي) و M2 ← Muy</option>' +
          '<option value="M2x"' + (ET.map === 'M2x' ? ' selected' : '') +
          '>M2 ← Mux (حول المحور الضعيف) و M3 ← Muy</option></select></div>';
-    h += '<table class="ett"><thead><tr><th>التركيبة</th><th>Station (مم)</th><th>P (kN)</th><th>M2 (kN·m)</th>' +
-         '<th>M3 (kN·m)</th><th>ECP</th><th>ACI</th></tr></thead><tbody>';
+    h += '<div class="etgrid">';
+    ['التركيبة', 'Station (مم)', 'P (kN)', 'M2 (kN·m)', 'M3 (kN·m)', 'ECP', 'ACI'].forEach(function (t) {
+      h += '<div class="sgh">' + t + '</div>';
+    });
     show.forEach(function (e2) {
       var isGov = e2 === gov;
-      h += '<tr' + (isGov ? ' class="gov"' : '') + '><td>' + (e2.r.combo || '—') + (isGov ? ' <b>← الحاكمة</b>' : '') +
-           '</td><td class="f">' + L(fmt(e2.r.sta === null ? 0 : e2.r.sta, 0)) + '</td><td class="f">' + L(fmt(e2.u.Pu, 0)) +
-           '</td><td class="f">' + L(fmt(e2.u.My, 0)) + '</td><td class="f">' + L(fmt(e2.u.Mx, 0)) +
-           '</td><td class="f">' + L(fmt(e2.u.ecp, 2)) + '</td><td class="f">' + L(fmt(e2.u.aci, 2)) + '</td></tr>';
+      var g = isGov ? ' govc' : '';
+      h += '<div class="sgc' + g + '" data-l="التركيبة">' + (e2.r.combo || '—') + (isGov ? ' ← الحاكمة' : '') + '</div>' +
+           '<div class="sgc f' + g + '" data-l="Station (مم)">' + L(fmt(e2.r.sta === null ? 0 : e2.r.sta, 0)) + '</div>' +
+           '<div class="sgc f' + g + '" data-l="P (kN)">' + L(fmt(e2.u.Pu, 0)) + '</div>' +
+           '<div class="sgc f' + g + '" data-l="M2 (kN·m)">' + L(fmt(e2.u.My, 0)) + '</div>' +
+           '<div class="sgc f' + g + '" data-l="M3 (kN·m)">' + L(fmt(e2.u.Mx, 0)) + '</div>' +
+           '<div class="sgc f' + g + '" data-l="ECP">' + L(fmt(e2.u.ecp, 2)) + '</div>' +
+           '<div class="sgc f' + g + '" data-l="ACI">' + L(fmt(e2.u.aci, 2)) + '</div>';
     });
-    h += '</tbody></table>';
+    h += '</div>';
     if (evald.length > show.length) {
       h += '<div class="small">بيعرض أعلى ' + show.length + ' تركيبة من أصل ' + evald.length +
            ' (المرتبة بالاستغلال).</div>';
