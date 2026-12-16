@@ -575,7 +575,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '7';
+  var VERSION = '8';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -692,7 +692,8 @@
     /* نص عادي بدون أي spans + مسافة غير قابلة للكسر بين الرقم ووحدته */
     var br = function (x) {
       var t = String(x || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ');
-      t = t.replace(/([\d][\d,\.]*)\s+(kN·m|kN|MPa|mm²|مم²|مم|%)/g, '$1\u00A0$2');
+      t = t.replace(/مم²/g, 'mm²').replace(/مم/g, 'mm');
+      t = t.replace(/([\d][\d,\.]*)\s+(kN·m|kN|MPa|mm²|%|mm)/g, '$1\u00A0$2');
       return t.replace(/\n/g, '<br>');
     };
     var h = '<div class="steps">';
