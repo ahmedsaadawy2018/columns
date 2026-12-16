@@ -341,7 +341,7 @@
     out.axes = axes.map(function (ax) {
       var lam = k * lu / ax.r;
       var lim = braced ? Math.min(34 + 12 * ax.M1r, 40) : 22;
-      var o = { name: ax.name, lambda: lam, limit: lim, slender: lam > lim };
+      var o = { name: ax.name, lambda: lam, limit: lim, slender: lam > lim, r: ax.r };
       /* M2,min = Pu(0.6 + 0.03h) — بيطبق مع طريقة تكبير العزوم (6.6.4.5.4) */
       var M2min = inp.Pu * 1000 * (0.6 + 0.03 * ax.depth);
       o.M2min = M2min;
@@ -575,7 +575,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '8';
+  var VERSION = '9';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -727,12 +727,15 @@
       ref: 'ACI 22.4.2.2 / T22.4.2.1 / T21.2.2' });
     var ax = r.slender.axes[0], ay = r.slender.axes[1];
     rows.push({ step: '٤ · النحافة',
-      formula: 'r = 0.3 h\nλ = k lu / r\nالحد = 34 + 12 (M1/M2) ≤ 40',
+      formula: 'r = 0.3 h\nλ = k lu / r\nالحد = ' + (inp.braced ? '34 + 12 (M1/M2) ≤ 40' : '22 (إطار غير مقيد)'),
       subs: 'r = 0.3×' + fmt(inp.h, 0) + ' = ' + fmt(ax.r, 0) + ' مم\n' +
             'λ = ' + fmt(inp.k, 2) + '×' + fmt(inp.lu, 0) + ' / ' + fmt(ax.r, 0) + ' = ' + fmt(ax.lambda, 1) + '\n' +
-            'الحد = 34 + 12×(' + fmt(inp.M1M2, 0) + ') = ' + fmt(ax.limit, 0),
-      res: ax.slender ? 'نحيف → تكبير العزوم' : 'لا يلزم تكبير العزوم', ok: !ax.slender,
-      ref: 'ACI 6.2.5.1 / 6.2.5.2' });
+            (inp.braced ? 'الحد = 34 + 12×(' + fmt(inp.M1M2, 0) + ') = ' + fmt(ax.limit, 0)
+                        : 'الحد = 22 (غير مقيد)'),
+      res: !inp.braced
+        ? 'إطار غير مقيد — غير مكتمل: تكبير عزوم الانحراف (6.6.4.6) محتاج ΣPu و ΣPc للإطار'
+        : (ax.slender ? 'نحيف → العزوم اتكبّرت بمعامل δ' : 'لا يلزم تكبير العزوم — مكتمل'),
+      ok: !ax.slender && inp.braced, bad: !inp.braced, ref: 'ACI 6.2.5.1 / 6.2.5.2' });
     if (ax.slender) {
       rows.push({ step: '٥ · تكبير العزوم (محور x)',
         formula: 'EI = 0.4 Ec Ig / (1 + βdns)\nPc = π² EI / (k lu)²\nCm = 0.6 − 0.4 M1/M2\nδ = Cm / (1 − Pu / 0.75Pc) ≥ 1\nM2,min = Pu (0.6 + 0.03h)\nMc = δ M2',
@@ -750,7 +753,8 @@
       formula: 'Md = √(Mux² + Muy²) ≤ Mcap عند Pu',
       subs: 'Md = √(' + fmt(inp.Mux, 0) + '² + ' + fmt(inp.Muy, 0) + '²) = ' + kNm(Math.hypot(inp.Mux, inp.Muy)) + '\n' +
             'Mcap = ' + kNm(r.capM / 1e6),
-      res: 'D/C = ' + fmt(r.utilization, 2), ok: r.utilization <= 1, ref: 'ACI 22.4.1.1' });
+      res: 'D/C = ' + fmt(r.utilization, 2) + (r.incomplete ? ' — بدون تكبير الانحراف (غير مكتمل)' : ''),
+      ok: r.utilization <= 1 && !r.incomplete, bad: r.utilization > 1 || r.incomplete, ref: 'ACI 22.4.1.1' });
     rows.push({ step: '٨ · التسليح المختار',
       formula: 'أسياخ على المحيط بتباعد متساوٍ\nالتباعد الصافي ≥ max(1.5db , 40mm)',
       subs: lay.n + 'Ø' + lay.dia + '  (توزيع ' + lay.nx + '×' + lay.ny + ' على المحيط)\n' +
@@ -790,7 +794,10 @@
       formula: 'λt = le / t  ,  λi = le / i\nالحدود: مقيد 15 و50 · غير مقيد 10 و35',
       subs: 'le = k lu = ' + fmt(inp.k, 2) + '×' + fmt(inp.lu, 0) + ' = ' + fmt(r.slender.le, 0) + ' مم\n' +
             'λt = ' + fmt(ax.lamT, 2) + '  (الحد ' + ax.limT + ')\nλi = ' + fmt(ax.lamI, 2) + '  (الحد ' + ax.limI + ')',
-      res: r.slender.slender ? 'عمود نحيف' : 'عمود قصير', ok: !r.slender.slender, ref: 'ECP 203 جدول (6-7)' });
+      res: r.slender.slender
+        ? 'عمود نحيف — غير مكتمل: العزوم الإضافية (بند 6-4-5) مش محسوبة'
+        : 'عمود قصير — مكتمل',
+      ok: !r.slender.slender, bad: r.slender.slender, ref: 'ECP 203 جدول (6-7) / بند 6-4-5' });
     rows.push({ step: '٦ · منحنى التفاعل',
       formula: 'بلوك ضغط 0.8c بجهد 0.67fcu/γc\nحديد fy/γs ، εcu = 0.0035 (فرضية معلنة)\nالمقاومة بتوافق الانفعالات',
       subs: 'fcd = ' + fmt(r.mat.fcd, 2) + ' MPa , fyd = ' + fmt(r.mat.fyd, 0) + ' MPa',
@@ -798,7 +805,8 @@
     rows.push({ step: '٧ · التحقق من العزوم',
       formula: 'Md = √(Mux² + Muy²) ≤ Mcap عند Pu',
       subs: 'Md = ' + kNm(Math.hypot(r.MuxD, r.MuyD) / 1e6) + '\nMcap = ' + kNm(r.capM / 1e6),
-      res: 'D/C = ' + fmt(r.utilization, 2), ok: r.utilization <= 1, ref: 'ECP 203 §6-4' });
+      res: 'D/C = ' + fmt(r.utilization, 2) + (r.incomplete ? ' — مقاومة القطاع فقط (غير مكتمل)' : ''),
+      ok: r.utilization <= 1 && !r.incomplete, bad: r.utilization > 1 || r.incomplete, ref: 'ECP 203 §6-4' });
     rows.push({ step: '٨ · التسليح المختار',
       formula: 'أسياخ على المحيط بتباعد متساوٍ',
       subs: lay.n + 'Ø' + lay.dia + '  (توزيع ' + lay.nx + '×' + lay.ny + ' على المحيط)\nAs = ' + fmt(As, 0) + ' مم²',
@@ -818,6 +826,8 @@
     h += '<div class="sheet-head"><div><h2>شيت حساب عمود خرساني مسلح</h2>' +
          '<div class="small">ECP 203-2020 و ACI 318-25 — مقارنة جنب لجنب</div></div>' +
          '<div class="meta">' + stamp + '<br>الإصدار ' + VERSION + '</div></div>';
+    h += '<div class="sheet-caveat">⚠️ شيت حساب مساعد — لازم يتشيك باليد ويتعتمد من مهندس تصميم مسؤول ' +
+         'قبل ما يدخل على الرسومات أو التنفيذ. البرنامج مش بديل عن مراجعة المهندس.</div>';
     h += '<table class="calc"><tbody>';
     h += '<tr><th style="width:22%">القطاع</th><td class="f">' + fmt(inp.b, 0) + ' × ' + fmt(inp.h, 0) + '&nbsp;مم</td>' +
          '<th style="width:22%">الغطاء</th><td class="f">' + fmt(inp.cover, 0) + ' مم</td></tr>';
@@ -838,13 +848,18 @@
     h += ecpSheet(inp, ecp);
     h += '<div class="small">النتيجة: <b>' + ecp.layout.n + 'Ø' + ecp.layout.dia + '</b> (As = ' + fmt(ecp.As, 0) +
          ' مم² , μ = ' + pct(ecp.mu) + ') — كانات Ø' + ecp.tie.dia + ' @ ' + fmt(ecp.tie.s, 0) +
-         ' — D/C = ' + fmt(ecp.utilization, 2) + '</div>';
+         ' — D/C = ' + fmt(ecp.utilization, 2) + (ecp.incomplete ? ' — <b>غير مكتمل (نحافة)</b>' : '') + '</div>';
 
     h += '<div class="sec-title aci pagebreak">ثانيًا: الكود الأمريكي ACI 318-25</div>';
+    if (aci.incomplete) {
+      h += '<div class="note bad">تنبيه: الإطار غير مقيد (بيتحرك جانبيًا). الكود الأمريكي بيطلب تكبير عزوم ' +
+           'الانحراف الجانبي δs (بند 6.6.4.6) اللي بيحتاج ΣPu و ΣPc للإطار كله. الأرقام اللي تحت مقاومة القطاع بس ' +
+           '— التصميم غير مكتمل.</div>';
+    }
     h += aciSheet(inp, aci);
     h += '<div class="small">النتيجة: <b>' + aci.layout.n + 'Ø' + aci.layout.dia + '</b> (As = ' + fmt(aci.As, 0) +
          ' مم² , μ = ' + pct(aci.mu) + ') — كانات Ø' + aci.tie.dia + ' @ ' + fmt(aci.tie.s, 0) +
-         ' — D/C = ' + fmt(aci.utilization, 2) + '</div>';
+         ' — D/C = ' + fmt(aci.utilization, 2) + (aci.incomplete ? ' — <b>غير مكتمل (إطار غير مقيد)</b>' : '') + '</div>';
 
     h += '<div class="sec-title">الفروق بين الكودين في الحالة دي</div>';
     h += '<table class="calc"><thead><tr><th>البند</th><th>ECP 203-2020</th><th>ACI 318-25</th></tr></thead><tbody>';
