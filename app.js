@@ -604,7 +604,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '13';
+  var VERSION = '14';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -919,13 +919,7 @@
            ' , كانات Ø' + rr.tie.dia + ' @ ' + fmt(rr.tie.s, 0) + '</div>';
       h += '<div class="det-dwg">' + sectionSVG(rr.layout, rr.tie,
            'COLUMN SECTION  ' + inp.b + 'x' + inp.h + '  -  ' + row[2]) + '</div>';
-      h += '<table class="scht"><thead><tr><th>العلامة</th><th>العدد</th><th>القطر (مم)</th><th>الشكل</th>' +
-           '<th>الطول/سيخ (م)</th><th>الوزن الكلي (كجم)</th></tr></thead><tbody>';
-      sch2.rows.forEach(function (rw) {
-        h += '<tr><td>' + rw.mark + '</td><td class="f">' + rw.count + '</td><td class="f">' + rw.dia + '</td><td>' +
-             rw.shape + '</td><td class="f">' + fmt(rw.lenEach, 2) + '</td><td class="f">' + fmt(rw.weight, 1) + '</td></tr>';
-      });
-      h += '</tbody></table>';
+      h += schedHTML(sch2);
       h += '<div class="small">إجمالي ' + fmt(sch2.totalWeight, 1) + ' كجم — ' + fmt(sch2.steelPerM3, 0) +
            ' كجم/م³. طول السيخ = ارتفاع الدور + ' + sch2.lap + 'db تراكب (فرضية)، الكانة = محيط + خطافين ' +
            sch2.hook + 'db.</div></div>';
@@ -1108,6 +1102,22 @@
     img.src = svg64;
   }
 
+  function schedHTML(sch) {
+    var cols = [['العلامة', 'mark'], ['العدد', 'count'], ['القطر (مم)', 'dia'], ['الشكل', 'shape'],
+                ['الطول/سيخ (م)', 'len'], ['الوزن الكلي (كجم)', 'wt']];
+    var h = '<div class="schgrid">';
+    cols.forEach(function (c) { h += '<div class="sgh">' + c[0] + '</div>'; });
+    sch.rows.forEach(function (r) {
+      h += '<div class="sgc m" data-l="العلامة">' + r.mark + '</div>' +
+           '<div class="sgc f" data-l="العدد">' + r.count + '</div>' +
+           '<div class="sgc f" data-l="القطر (مم)">' + r.dia + '</div>' +
+           '<div class="sgc" data-l="الشكل">' + r.shape + '</div>' +
+           '<div class="sgc f" data-l="الطول/سيخ (م)">' + fmt(r.lenEach, 2) + '</div>' +
+           '<div class="sgc f" data-l="الوزن الكلي (كجم)">' + fmt(r.weight, 1) + '</div>';
+    });
+    return h + '</div>';
+  }
+
   /* ---------- كارت تفاصيل التسليح ---------- */
   function detailsHTML(state) {
     var code = state.detailCode;
@@ -1126,13 +1136,7 @@
     h += '<div class="detail-wrap">';
     h += '<div class="dwg">' + sectionSVG(sec, tie, title) + '<div class="det-cap">قطاع في العمود — الأبعاد والأقطار بالمم، الكانة Ø' + tie.dia + ' @ ' + fmt(tie.s, 0) + ' مم، الغطاء ' + inp.cover + ' مم.</div></div>';
     h += '<div class="sch">';
-    h += '<table class="scht"><thead><tr><th>العلامة</th><th>العدد</th><th>القطر (مم)</th><th>الشكل</th>' +
-         '<th>الطول/سيخ (م)</th><th>الوزن الكلي (كجم)</th></tr></thead><tbody>';
-    sch.rows.forEach(function (row) {
-      h += '<tr><td>' + row.mark + '</td><td class="f">' + row.count + '</td><td class="f">' + row.dia + '</td>' +
-           '<td>' + row.shape + '</td><td class="f">' + fmt(row.lenEach, 2) + '</td><td class="f">' + fmt(row.weight, 1) + '</td></tr>';
-    });
-    h += '</tbody></table>';
+    h += schedHTML(sch);
     h += '<div class="kv"><span class="k">إجمالي وزن الحديد</span><span class="v">' + L(fmt(sch.totalWeight, 1)) + ' كجم</span></div>';
     h += '<div class="kv"><span class="k">الحديد لكل م³</span><span class="v">' + L(fmt(sch.steelPerM3, 0)) + ' كجم/م³</span></div>';
     h += '<div class="note">طول السيخ = ارتفاع الدور + وصلة تراكب ' + sch.lap + 'db (فرضية معلنة، عدّلها لو عندك غير كده). ' +

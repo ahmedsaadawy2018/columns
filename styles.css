@@ -232,3 +232,29 @@ table.ett td.f{font-family:"Cambria Math",Georgia,serif;direction:ltr;unicode-bi
 .code .head .hn{background:#fff;border:1px solid currentColor;border-radius:7px;padding:0 7px;font-size:12px;
   line-height:1.6}
 @media print{table.ett{font-size:8.6pt}.etabs{background:none}}
+
+/* ---------- جدول الأسياخ (شبكة، مش جدول) ---------- */
+.schgrid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border:1px solid var(--line);
+  border-radius:9px;overflow:hidden;font-size:12.5px;margin:0 0 10px}
+.sgh{background:var(--bg);color:var(--muted);font-weight:700;font-size:11.5px;line-height:1.4;
+  padding:7px 6px;text-align:center;border-bottom:1px solid var(--line);border-inline-start:1px solid var(--line)}
+.sgc{padding:7px 6px;text-align:center;border-bottom:1px solid var(--line);border-inline-start:1px solid var(--line);
+  overflow-wrap:break-word}
+.sgc.f{font-family:"Cambria Math",Georgia,serif;direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums}
+.schgrid .sgh:nth-child(-n+6){border-top:none}
+@media (max-width:760px){
+  .schgrid{grid-template-columns:1fr;border:none;border-radius:0;gap:8px;overflow:visible}
+  .sgh{display:none}
+  .sgc{display:grid;grid-template-columns:38% 62%;align-items:baseline;text-align:start;
+    border:1px solid var(--line);border-radius:0;padding:6px 9px;background:var(--card)}
+  .sgc::before{content:attr(data-l);color:var(--muted);font-size:11.5px;font-weight:700}
+  .sgc.m{background:var(--bg);font-weight:800;font-size:13.5px;border-start-start-radius:9px;
+    border-start-end-radius:9px;border-bottom:none}
+  .sgc:last-child{border-end-start-radius:9px;border-end-end-radius:9px}
+}
+@media print{
+  .schgrid{font-size:8.6pt;grid-template-columns:repeat(6,minmax(0,1fr))}
+  .sgh,.sgc{padding:3px 4px}
+  .sgc{display:block;border:1px solid var(--line)}
+  .sgc::before{content:none}
+}
