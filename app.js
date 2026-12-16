@@ -575,7 +575,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '6';
+  var VERSION = '7';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -689,7 +689,12 @@
 
   /* ---------- بناء شيت الحساب ---------- */
   function calcTable(rows) {
-    var br = function (x) { return nu(String(x || '')).replace(/\n/g, '<br>'); };
+    /* نص عادي بدون أي spans + مسافة غير قابلة للكسر بين الرقم ووحدته */
+    var br = function (x) {
+      var t = String(x || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ');
+      t = t.replace(/([\d][\d,\.]*)\s+(kN·m|kN|MPa|mm²|مم²|مم|%)/g, '$1\u00A0$2');
+      return t.replace(/\n/g, '<br>');
+    };
     var h = '<div class="steps">';
     rows.forEach(function (r) {
       h += '<div class="step' + (r.bad ? ' bad' : (r.ok ? ' ok' : '')) + '">';
