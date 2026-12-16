@@ -575,7 +575,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '4';
+  var VERSION = '5';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -693,9 +693,10 @@
             '<col style="width:27%"><col style="width:15%"><col style="width:12%"></colgroup>' +
             '<thead><tr><th>الخطوة</th><th>المعادلة</th><th>التعويض</th><th>الناتج</th><th>المرجع</th></tr></thead><tbody>';
     rows.forEach(function (r) {
+      var br = function (x) { return nu(String(x || '')).replace(/\n/g, '<br>'); };
       h += '<tr class="' + (r.bad ? 'no' : (r.ok ? 'ok' : '')) + '"><td>' + r.step + '</td>' +
-           '<td class="f">' + nu(r.formula) + '</td><td class="f">' + nu(r.subs) + '</td>' +
-           '<td class="res f">' + nu(r.res) + '</td><td class="ref">' + (r.ref || '') + '</td></tr>';
+           '<td class="f">' + br(r.formula) + '</td><td class="f">' + br(r.subs) + '</td>' +
+           '<td class="res f">' + br(r.res) + '</td><td class="ref">' + (r.ref || '') + '</td></tr>';
     });
     return h + '</tbody></table>';
   }

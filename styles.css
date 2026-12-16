@@ -110,13 +110,13 @@ input[type=number]{direction:ltr;text-align:left;font-variant-numeric:tabular-nu
 table.calc{width:100%;border-collapse:collapse;margin:10px 0 18px;font-size:13.5px}
 table.calc th,table.calc td{border:1px solid var(--line);padding:7px 9px;vertical-align:top;text-align:right;overflow-wrap:break-word}
 table.calc th{background:var(--bg);font-size:12.5px;color:var(--muted);font-weight:700}
-table.calc th:nth-child(1){width:15%}
-table.calc th:nth-child(2){width:26%}
-table.calc th:nth-child(3){width:34%}
+table.calc th:nth-child(1){width:14%}
+table.calc th:nth-child(2){width:27%}
+table.calc th:nth-child(3){width:33%}
 table.calc th:nth-child(4){width:15%}
-table.calc th:nth-child(5){width:10%}
+table.calc th:nth-child(5){width:11%}
 table.calc td.f{font-family:"Cambria Math",Georgia,serif;direction:ltr;text-align:left;
-  unicode-bidi:isolate;font-variant-numeric:tabular-nums;white-space:pre-wrap;overflow-wrap:normal;word-break:normal}
+  unicode-bidi:isolate;font-variant-numeric:tabular-nums;overflow-wrap:normal;word-break:normal}
 table.calc td.ref{font-size:11.5px;color:var(--muted)}
 table.calc tr.ok td.res{color:var(--ok);font-weight:700}
 table.calc tr.no td.res{color:var(--bad);font-weight:700}
