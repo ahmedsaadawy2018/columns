@@ -575,7 +575,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '5';
+  var VERSION = '6';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -689,16 +689,18 @@
 
   /* ---------- بناء شيت الحساب ---------- */
   function calcTable(rows) {
-    var h = '<table class="calc"><colgroup><col style="width:17%"><col style="width:29%">' +
-            '<col style="width:27%"><col style="width:15%"><col style="width:12%"></colgroup>' +
-            '<thead><tr><th>الخطوة</th><th>المعادلة</th><th>التعويض</th><th>الناتج</th><th>المرجع</th></tr></thead><tbody>';
+    var br = function (x) { return nu(String(x || '')).replace(/\n/g, '<br>'); };
+    var h = '<div class="steps">';
     rows.forEach(function (r) {
-      var br = function (x) { return nu(String(x || '')).replace(/\n/g, '<br>'); };
-      h += '<tr class="' + (r.bad ? 'no' : (r.ok ? 'ok' : '')) + '"><td>' + r.step + '</td>' +
-           '<td class="f">' + br(r.formula) + '</td><td class="f">' + br(r.subs) + '</td>' +
-           '<td class="res f">' + br(r.res) + '</td><td class="ref">' + (r.ref || '') + '</td></tr>';
+      h += '<div class="step' + (r.bad ? ' bad' : (r.ok ? ' ok' : '')) + '">';
+      h += '<div class="st">' + r.step + '</div>';
+      h += '<div class="sr"><span class="lb">المعادلة</span><span class="vl f">' + br(r.formula) + '</span></div>';
+      h += '<div class="sr"><span class="lb">التعويض</span><span class="vl f">' + br(r.subs) + '</span></div>';
+      h += '<div class="sr"><span class="lb">الناتج</span><span class="vl f res">' + br(r.res) + '</span></div>';
+      if (r.ref) h += '<div class="sr"><span class="lb">المرجع</span><span class="vl ref">' + r.ref + '</span></div>';
+      h += '</div>';
     });
-    return h + '</tbody></table>';
+    return h + '</div>';
   }
 
   function aciSheet(inp, r) {
