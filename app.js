@@ -604,7 +604,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '11';
+  var VERSION = '12';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -914,8 +914,8 @@
            ' , كانات Ø' + rr.tie.dia + ' @ ' + fmt(rr.tie.s, 0) + '</div>';
       h += '<div class="det-dwg">' + sectionSVG(rr.layout, rr.tie,
            'COLUMN SECTION  ' + inp.b + 'x' + inp.h + '  -  ' + row[2]) + '</div>';
-      h += '<table class="calc"><thead><tr><th>العلامة</th><th>العدد</th><th>القطر (مم)</th><th>الشكل</th>' +
-           '<th>الطول/سيخ (م)</th><th>الوزن (كجم)</th></tr></thead><tbody>';
+      h += '<table class="scht"><thead><tr><th>العلامة</th><th>العدد</th><th>القطر (مم)</th><th>الشكل</th>' +
+           '<th>الطول/سيخ (م)</th><th>الوزن الكلي (كجم)</th></tr></thead><tbody>';
       sch2.rows.forEach(function (rw) {
         h += '<tr><td>' + rw.mark + '</td><td class="f">' + rw.count + '</td><td class="f">' + rw.dia + '</td><td>' +
              rw.shape + '</td><td class="f">' + fmt(rw.lenEach, 2) + '</td><td class="f">' + fmt(rw.weight, 1) + '</td></tr>';
@@ -1021,32 +1021,60 @@
       L.push('0\nTEXT\n8\n' + layer + '\n10\n' + x.toFixed(2) + '\n20\n' + (g.H - y).toFixed(2) +
              '\n40\n' + hh + '\n1\n' + str);
     }
+    /* الخرسانة */
     line(g.x0, g.y0, g.x0 + g.b, g.y0, 'SECTION');
     line(g.x0 + g.b, g.y0, g.x0 + g.b, g.y0 + g.h, 'SECTION');
     line(g.x0 + g.b, g.y0 + g.h, g.x0, g.y0 + g.h, 'SECTION');
     line(g.x0, g.y0 + g.h, g.x0, g.y0, 'SECTION');
+    /* الكانة */
     var t = g.tieRect;
     line(t.x, t.y, t.x + t.w, t.y, 'TIES');
     line(t.x + t.w, t.y, t.x + t.w, t.y + t.h, 'TIES');
     line(t.x + t.w, t.y + t.h, t.x, t.y + t.h, 'TIES');
     line(t.x, t.y + t.h, t.x, t.y, 'TIES');
+    /* الأسياخ */
     g.bars.forEach(function (p) { circle(p.x, p.y, Math.max(g.db / 2, 4), 'BARS'); });
+    /* خطوط الأبعاد: b أسفل، h على الشمال */
     var dimY = g.y0 + g.h + 46;
     line(g.x0, dimY, g.x0 + g.b, dimY, 'DIM');
     line(g.x0, dimY - 9, g.x0, dimY + 9, 'DIM');
     line(g.x0 + g.b, dimY - 9, g.x0 + g.b, dimY + 9, 'DIM');
-    text(g.x0 + g.b / 2 - 20, dimY + 26, 13, 'b = ' + g.b, 'TEXT');
+    line(g.x0, g.y0 + g.h, g.x0, dimY + 9, 'DIM');
+    line(g.x0 + g.b, g.y0 + g.h, g.x0 + g.b, dimY + 9, 'DIM');
+    text(g.x0 + g.b / 2 - 22, dimY + 26, 12, 'b = ' + g.b, 'TEXT');
     var dimX = g.x0 - 46;
     line(dimX, g.y0, dimX, g.y0 + g.h, 'DIM');
-    text(dimX - 14, g.y0 + g.h / 2, 13, 'h = ' + g.h, 'TEXT');
+    line(dimX - 9, g.y0, dimX + 9, g.y0, 'DIM');
+    line(dimX - 9, g.y0 + g.h, dimX + 9, g.y0 + g.h, 'DIM');
+    line(g.x0, g.y0, dimX - 9, g.y0, 'DIM');
+    line(g.x0, g.y0 + g.h, dimX - 9, g.y0 + g.h, 'DIM');
+    text(dimX - 24, g.y0 + g.h / 2, 12, 'h = ' + g.h, 'TEXT');
+    /* بيانات التسليح مع خطوط دلالة */
     var lx = g.x0 + g.b + 26, ly = g.y0 + 18;
-    text(lx, ly + 4, 14, sec.n + ' D' + sec.dia, 'TEXT');
-    text(lx, ly + 28, 13, 'D' + tie.dia + ' @ ' + tie.s, 'TEXT');
-    text(lx, ly + 50, 11.5, 'cover = ' + g.cover, 'TEXT');
-    text(lx, ly + 68, 11.5, 'As = ' + fmt(sec.As, 0) + ' mm2', 'TEXT');
-    text(lx, ly + 86, 11.5, 'b x h = ' + g.b + ' x ' + g.h, 'TEXT');
+    function callout(y, str, hh) {
+      line(g.x0 + g.b, y, lx - 6, y, 'DIM');
+      text(lx, y + 4, hh, str, 'TEXT');
+    }
+    callout(ly, sec.n + ' D' + sec.dia, 13);
+    callout(ly + 24, 'D' + tie.dia + ' @ ' + tie.s, 12);
+    callout(ly + 44, 'cover = ' + g.cover, 10);
+    callout(ly + 62, 'As = ' + fmt(sec.As, 0) + ' mm2', 10);
+    callout(ly + 80, 'b x h = ' + g.b + ' x ' + g.h, 10);
     text(g.x0, 24, 14, title, 'TEXT');
-    return '0\nSECTION\n2\nENTITIES\n' + L.join('\n') + '\n0\nENDSEC\n0\nEOF\n';
+
+    /* الهيدر + الجداول: وحدات مم + طبقات معرّفة، عشان الملف يفتح نضيف في أوتوكاد وريفيت */
+    var layers = [['SECTION', 7], ['TIES', 4], ['BARS', 1], ['DIM', 8], ['TEXT', 3]];
+    var head = '0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n' +
+               '9\n$MEASUREMENT\n70\n1\n9\n$EXTMIN\n10\n0.0\n20\n0.0\n30\n0.0\n' +
+               '9\n$EXTMAX\n10\n' + g.W.toFixed(2) + '\n20\n' + g.H.toFixed(2) + '\n30\n0.0\n0\nENDSEC\n';
+    var tables = '0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n1\n0\nLTYPE\n2\nCONTINUOUS\n' +
+                 '70\n0\n3\nSolid line\n72\n65\n73\n0\n40\n0.00\n0\nENDTAB\n';
+    tables += '0\nTABLE\n2\nLAYER\n70\n' + layers.length + '\n';
+    layers.forEach(function (ly2) {
+      tables += '0\nLAYER\n2\n' + ly2[0] + '\n70\n0\n62\n' + ly2[1] + '\n6\nCONTINUOUS\n';
+    });
+    tables += '0\nENDTAB\n0\nENDSEC\n';
+    return head + tables + '0\nSECTION\n2\nENTITIES\n' + L.join('\n') + '\n0\nENDSEC\n0\nEOF\n';
   }
 
   /* ---------- تنزيل ملف ---------- */
@@ -1091,10 +1119,10 @@
          '<button type="button" class="' + (code === 'ECP' ? 'on' : '') + '" data-v="ECP">ECP 203</button>' +
          '<button type="button" class="' + (code === 'ACI' ? 'on' : '') + '" data-v="ACI">ACI 318</button></div>';
     h += '<div class="detail-wrap">';
-    h += '<div class="dwg">' + sectionSVG(sec, tie, title) + '</div>';
+    h += '<div class="dwg">' + sectionSVG(sec, tie, title) + '<div class="det-cap">قطاع في العمود — الأبعاد والأقطار بالمم، الكانة Ø' + tie.dia + ' @ ' + fmt(tie.s, 0) + ' مم، الغطاء ' + inp.cover + ' مم.</div></div>';
     h += '<div class="sch">';
-    h += '<table class="calc"><thead><tr><th>العلامة</th><th>العدد</th><th>القطر (مم)</th><th>الشكل</th>' +
-         '<th>الطول/سيخ (م)</th><th>الوزن (كجم)</th></tr></thead><tbody>';
+    h += '<table class="scht"><thead><tr><th>العلامة</th><th>العدد</th><th>القطر (مم)</th><th>الشكل</th>' +
+         '<th>الطول/سيخ (م)</th><th>الوزن الكلي (كجم)</th></tr></thead><tbody>';
     sch.rows.forEach(function (row) {
       h += '<tr><td>' + row.mark + '</td><td class="f">' + row.count + '</td><td class="f">' + row.dia + '</td>' +
            '<td>' + row.shape + '</td><td class="f">' + fmt(row.lenEach, 2) + '</td><td class="f">' + fmt(row.weight, 1) + '</td></tr>';
@@ -1108,7 +1136,7 @@
          '<button type="button" class="btn" id="dlSvg">SVG</button>' +
          '<button type="button" class="btn ghost" id="dlPng">PNG</button>' +
          '<button type="button" class="btn ghost" id="dlDxf">DXF</button></div>';
-    h += '<div class="small" style="margin-top:6px">الـ DXF بوحدات مم على طبقات SECTION / TIES / BARS / DIM / TEXT — يفتح في أوتوكاد وريفيت.</div>';
+    h += '<div class="small" style="margin-top:6px">ملف DXF بوحدات مم، وفيه طبقات SECTION و TIES و BARS و DIM و TEXT، ويفتح في أوتوكاد وريفيت.</div>';
     h += '</div></div></section>';
     /* خزّن البيانات للتنزيل */
     detailsHTML.data = { sec: sec, tie: tie, g: g, title: title, code: code };

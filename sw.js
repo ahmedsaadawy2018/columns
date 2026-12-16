@@ -1,10 +1,9 @@
-var VERSION = '11';
+var VERSION = '12';
 var CACHE = 'columns-v' + VERSION;
 var ASSETS = [
   './',
   './index.html',
   './styles.css?v=' + VERSION,
-  './engine.js?v=' + VERSION,
   './app.js?v=' + VERSION,
   './manifest.json',
   './icon-192.png',

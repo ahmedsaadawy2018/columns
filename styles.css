@@ -191,4 +191,20 @@ footer{margin-top:26px;border-top:1px solid var(--line);padding-top:14px}
 .det-block{margin:10px 0 18px;break-inside:avoid;page-break-inside:avoid}
 .det-title{font-weight:800;font-size:13px;margin-bottom:6px}
 .det-dwg{max-width:420px;margin-bottom:8px}
-@media print{.detail-wrap{grid-template-columns:1fr 1fr}.dwg{border-color:#bbb}.det-dwg{max-width:300px}}
+@media print{.detail-wrap{grid-template-columns:1fr 1fr}.dwg{border-color:#bbb}.det-dwg{max-width:300px}
+ table.scht{font-size:8.6pt}table.scht th,table.scht td{padding:3px 4px}.det-cap{font-size:8pt}}
+
+/* ---------- جدول الأسياخ ---------- */
+table.scht{width:100%;border-collapse:collapse;margin:0 0 10px;font-size:13px;table-layout:fixed}
+table.scht th,table.scht td{border:1px solid var(--line);padding:6px 7px;vertical-align:middle;
+  text-align:center;overflow-wrap:break-word}
+table.scht th{background:var(--bg);font-size:12px;color:var(--muted);font-weight:700;line-height:1.35}
+table.scht th:nth-child(1){width:11%}
+table.scht th:nth-child(2){width:10%}
+table.scht th:nth-child(3){width:12%}
+table.scht th:nth-child(4){width:31%}
+table.scht th:nth-child(5){width:18%}
+table.scht th:nth-child(6){width:18%}
+table.scht td.f{font-family:"Cambria Math",Georgia,serif;direction:ltr;unicode-bidi:isolate;
+  font-variant-numeric:tabular-nums}
+.det-cap{font-size:11.5px;color:var(--muted);text-align:center;margin-top:6px;line-height:1.5}
