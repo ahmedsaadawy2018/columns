@@ -604,7 +604,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '10';
+  var VERSION = '11';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -914,10 +914,10 @@
            ' , كانات Ø' + rr.tie.dia + ' @ ' + fmt(rr.tie.s, 0) + '</div>';
       h += '<div class="det-dwg">' + sectionSVG(rr.layout, rr.tie,
            'COLUMN SECTION  ' + inp.b + 'x' + inp.h + '  -  ' + row[2]) + '</div>';
-      h += '<table class="calc"><thead><tr><th>العلامة</th><th>العدد</th><th>القطر</th><th>الشكل</th>' +
+      h += '<table class="calc"><thead><tr><th>العلامة</th><th>العدد</th><th>القطر (مم)</th><th>الشكل</th>' +
            '<th>الطول/سيخ (م)</th><th>الوزن (كجم)</th></tr></thead><tbody>';
       sch2.rows.forEach(function (rw) {
-        h += '<tr><td>' + rw.mark + '</td><td class="f">' + rw.count + '</td><td class="f">Ø' + rw.dia + '</td><td>' +
+        h += '<tr><td>' + rw.mark + '</td><td class="f">' + rw.count + '</td><td class="f">' + rw.dia + '</td><td>' +
              rw.shape + '</td><td class="f">' + fmt(rw.lenEach, 2) + '</td><td class="f">' + fmt(rw.weight, 1) + '</td></tr>';
       });
       h += '</tbody></table>';
@@ -945,12 +945,11 @@
      ============================================================ */
   function geom(sec, tie) {
     var b = sec.b, h = sec.h, cover = sec.cover, db = sec.dia, dt = tie.dia;
-    var M = 95;                     /* هامش الرسم (مم) */
-    var T = 34;                     /* ارتفاع شريط العنوان */
+    var ML = 105, MR = 190, MT = 78, MB = 115;
     var g = { b: b, h: h, cover: cover, db: db, dt: dt,
-              x0: M, y0: M + T, W: b + 2 * M, H: h + 2 * M + T,
-              bars: sec.bars.map(function (p) { return { x: M + p.x, y: M + T + (h - p.y), A: p.A }; }),
-              tieRect: { x: M + cover + dt / 2, y: M + T + cover + dt / 2,
+              x0: ML, y0: MT, W: b + ML + MR, H: h + MT + MB,
+              bars: sec.bars.map(function (p) { return { x: ML + p.x, y: MT + (h - p.y), A: p.A }; }),
+              tieRect: { x: ML + cover + dt / 2, y: MT + cover + dt / 2,
                          w: b - 2 * cover - dt, h: h - 2 * cover - dt } };
     return g;
   }
@@ -960,53 +959,49 @@
     var f = 'font-family="Arial,Helvetica,sans-serif"';
     var s = [];
     s.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + g.W + ' ' + g.H +
-           '" width="100%" style="max-width:560px;background:#fff">');
+           '" width="100%" direction="ltr" style="max-width:620px;background:#fff;direction:ltr">');
     s.push('<rect x="0" y="0" width="' + g.W + '" height="' + g.H + '" fill="#ffffff"/>');
-    /* شريط العنوان */
-    s.push('<text x="' + (g.W / 2) + '" y="26" text-anchor="middle" ' + f +
-           ' font-size="13" font-weight="bold" fill="#111">' + title + '</text>');
+    s.push('<text x="' + (g.W / 2) + '" y="30" text-anchor="middle" ' + f +
+           ' font-size="14" font-weight="bold" fill="#111">' + title + '</text>');
     /* الخرسانة */
     s.push('<rect x="' + g.x0 + '" y="' + g.y0 + '" width="' + g.b + '" height="' + g.h +
            '" fill="#f8fafc" stroke="#111" stroke-width="1.6"/>');
     /* الكانة */
     s.push('<rect x="' + g.tieRect.x + '" y="' + g.tieRect.y + '" width="' + g.tieRect.w +
-           '" height="' + g.tieRect.h + '" fill="none" stroke="#0f766e" stroke-width="1.1"/>');
+           '" height="' + g.tieRect.h + '" fill="none" stroke="#0f766e" stroke-width="1.2"/>');
     /* الأسياخ */
     g.bars.forEach(function (p) {
-      s.push('<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (g.db / 2).toFixed(1) +
+      s.push('<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + Math.max(g.db / 2, 4).toFixed(1) +
              '" fill="#111"/>');
     });
-    /* منسوب الغطاء */
-    s.push('<line x1="' + g.x0 + '" y1="' + (g.y0 + g.h + 14) + '" x2="' + (g.x0 + g.cover) + '" y2="' +
-           (g.y0 + g.h + 14) + '" stroke="#666" stroke-width="0.7"/>');
-    /* أبعاد */
-    var dimY = g.y0 + g.h + 40;
+    /* بعد b أسفل القطاع */
+    var dimY = g.y0 + g.h + 46;
     s.push('<line x1="' + g.x0 + '" y1="' + dimY + '" x2="' + (g.x0 + g.b) + '" y2="' + dimY +
-           '" stroke="#111" stroke-width="0.7"/>');
-    s.push('<line x1="' + g.x0 + '" y1="' + (dimY - 8) + '" x2="' + g.x0 + '" y2="' + (dimY + 8) +
-           '" stroke="#111" stroke-width="0.7"/>');
-    s.push('<line x1="' + (g.x0 + g.b) + '" y1="' + (dimY - 8) + '" x2="' + (g.x0 + g.b) + '" y2="' +
-           (dimY + 8) + '" stroke="#111" stroke-width="0.7"/>');
-    s.push('<text x="' + (g.x0 + g.b / 2) + '" y="' + (dimY + 22) + '" text-anchor="middle" ' + f +
-           ' font-size="12" fill="#111">b = ' + g.b + '</text>');
-    var dimX = g.x0 - 40;
-    s.push('<line x1="' + dimX + '" y1="' + g.y0 + '" x2="' + dimX + '" y2="' + (g.y0 + g.h) +
-           '" stroke="#111" stroke-width="0.7"/>');
-    s.push('<line x1="' + (dimX - 8) + '" y1="' + g.y0 + '" x2="' + (dimX + 8) + '" y2="' + g.y0 +
-           '" stroke="#111" stroke-width="0.7"/>');
-    s.push('<line x1="' + (dimX - 8) + '" y1="' + (g.y0 + g.h) + '" x2="' + (dimX + 8) + '" y2="' +
-           (g.y0 + g.h) + '" stroke="#111" stroke-width="0.7"/>');
-    s.push('<text x="' + (dimX - 12) + '" y="' + (g.y0 + g.h / 2) + '" text-anchor="middle" ' + f +
-           ' font-size="12" fill="#111" transform="rotate(-90 ' + (dimX - 12) + ' ' + (g.y0 + g.h / 2) + ')">h = ' + g.h + '</text>');
-    /* بيانات التسليح */
-    var tx = g.x0 + g.b + 22;
-    s.push('<text x="' + tx + '" y="' + (g.y0 + 22) + '" ' + f + ' font-size="12.5" font-weight="bold" fill="#111">' +
-           sec.n + ' Ø' + sec.dia + '</text>');
-    s.push('<text x="' + tx + '" y="' + (g.y0 + 42) + '" ' + f + ' font-size="11.5" fill="#0f766e">Ø' + tie.dia +
-           ' @ ' + tie.s + '</text>');
-    s.push('<text x="' + tx + '" y="' + (g.y0 + 62) + '" ' + f + ' font-size="11" fill="#444">cover ' + g.cover + '</text>');
-    s.push('<text x="' + tx + '" y="' + (g.y0 + 82) + '" ' + f + ' font-size="11" fill="#444">As = ' +
-           fmt(sec.As, 0) + ' mm²</text>');
+           '" stroke="#111" stroke-width="0.8"/>');
+    s.push('<line x1="' + g.x0 + '" y1="' + (dimY - 9) + '" x2="' + g.x0 + '" y2="' + (dimY + 9) + '" stroke="#111" stroke-width="0.8"/>');
+    s.push('<line x1="' + (g.x0 + g.b) + '" y1="' + (dimY - 9) + '" x2="' + (g.x0 + g.b) + '" y2="' + (dimY + 9) + '" stroke="#111" stroke-width="0.8"/>');
+    s.push('<text x="' + (g.x0 + g.b / 2) + '" y="' + (dimY + 26) + '" text-anchor="middle" ' + f +
+           ' font-size="13" fill="#111">b = ' + g.b + '</text>');
+    /* بعد h على الشمال */
+    var dimX = g.x0 - 46;
+    s.push('<line x1="' + dimX + '" y1="' + g.y0 + '" x2="' + dimX + '" y2="' + (g.y0 + g.h) + '" stroke="#111" stroke-width="0.8"/>');
+    s.push('<line x1="' + (dimX - 9) + '" y1="' + g.y0 + '" x2="' + (dimX + 9) + '" y2="' + g.y0 + '" stroke="#111" stroke-width="0.8"/>');
+    s.push('<line x1="' + (dimX - 9) + '" y1="' + (g.y0 + g.h) + '" x2="' + (dimX + 9) + '" y2="' + (g.y0 + g.h) + '" stroke="#111" stroke-width="0.8"/>');
+    s.push('<text x="' + (dimX - 14) + '" y="' + (g.y0 + g.h / 2) + '" text-anchor="middle" ' + f +
+           ' font-size="13" fill="#111" transform="rotate(-90 ' + (dimX - 14) + ' ' + (g.y0 + g.h / 2) + ')">h = ' + g.h + '</text>');
+    /* بيانات على اليمين مع خطوط دلالة */
+    var lx = g.x0 + g.b + 26, ly = g.y0 + 18;
+    function callout(yText, str, color, bold, size) {
+      s.push('<line x1="' + (g.x0 + g.b) + '" y1="' + yText + '" x2="' + (lx - 6) + '" y2="' + yText +
+             '" stroke="#bbb" stroke-width="0.6"/>');
+      s.push('<text x="' + lx + '" y="' + (yText + 4) + '" ' + f + ' font-size="' + (size || 12.5) + '"' +
+             (bold ? ' font-weight="bold"' : '') + ' fill="' + color + '">' + str + '</text>');
+    }
+    callout(ly, sec.n + ' Ø' + sec.dia, '#111', true, 14);
+    callout(ly + 24, 'Ø' + tie.dia + ' @ ' + tie.s, '#0f766e', true, 13);
+    callout(ly + 46, 'cover = ' + g.cover, '#444', false, 11.5);
+    callout(ly + 64, 'As = ' + fmt(sec.As, 0) + ' mm²', '#444', false, 11.5);
+    callout(ly + 82, 'b × h = ' + g.b + ' × ' + g.h, '#444', false, 11.5);
     s.push('</svg>');
     return s.join('');
   }
@@ -1022,34 +1017,35 @@
     function circle(x, y, r, layer) {
       L.push('0\nCIRCLE\n8\n' + layer + '\n10\n' + x.toFixed(2) + '\n20\n' + (g.H - y).toFixed(2) + '\n40\n' + r.toFixed(2));
     }
-    function text(x, y, h, str, layer) {
+    function text(x, y, hh, str, layer) {
       L.push('0\nTEXT\n8\n' + layer + '\n10\n' + x.toFixed(2) + '\n20\n' + (g.H - y).toFixed(2) +
-             '\n40\n' + h + '\n1\n' + str);
+             '\n40\n' + hh + '\n1\n' + str);
     }
-    /* الخرسانة */
     line(g.x0, g.y0, g.x0 + g.b, g.y0, 'SECTION');
     line(g.x0 + g.b, g.y0, g.x0 + g.b, g.y0 + g.h, 'SECTION');
     line(g.x0 + g.b, g.y0 + g.h, g.x0, g.y0 + g.h, 'SECTION');
     line(g.x0, g.y0 + g.h, g.x0, g.y0, 'SECTION');
-    /* الكانة */
     var t = g.tieRect;
     line(t.x, t.y, t.x + t.w, t.y, 'TIES');
     line(t.x + t.w, t.y, t.x + t.w, t.y + t.h, 'TIES');
     line(t.x + t.w, t.y + t.h, t.x, t.y + t.h, 'TIES');
     line(t.x, t.y + t.h, t.x, t.y, 'TIES');
-    /* الأسياخ */
-    g.bars.forEach(function (p) { circle(p.x, p.y, g.db / 2, 'BARS'); });
-    /* أبعاد ونصوص */
-    var dimY = g.y0 + g.h + 40;
+    g.bars.forEach(function (p) { circle(p.x, p.y, Math.max(g.db / 2, 4), 'BARS'); });
+    var dimY = g.y0 + g.h + 46;
     line(g.x0, dimY, g.x0 + g.b, dimY, 'DIM');
-    text(g.x0 + g.b / 2 - 18, dimY + 18, 12, 'b = ' + g.b, 'TEXT');
-    var dimX = g.x0 - 40;
+    line(g.x0, dimY - 9, g.x0, dimY + 9, 'DIM');
+    line(g.x0 + g.b, dimY - 9, g.x0 + g.b, dimY + 9, 'DIM');
+    text(g.x0 + g.b / 2 - 20, dimY + 26, 13, 'b = ' + g.b, 'TEXT');
+    var dimX = g.x0 - 46;
     line(dimX, g.y0, dimX, g.y0 + g.h, 'DIM');
-    text(dimX - 6, g.y0 + g.h / 2, 12, 'h = ' + g.h, 'TEXT');
-    text(g.x0 + g.b + 22, g.y0 + 22, 12.5, sec.n + ' D' + sec.dia, 'TEXT');
-    text(g.x0 + g.b + 22, g.y0 + 42, 11.5, 'D' + tie.dia + ' @ ' + tie.s, 'TEXT');
-    text(g.x0 + g.b + 22, g.y0 + 62, 11, 'cover ' + g.cover, 'TEXT');
-    text(g.x0, 20, 13, title, 'TEXT');
+    text(dimX - 14, g.y0 + g.h / 2, 13, 'h = ' + g.h, 'TEXT');
+    var lx = g.x0 + g.b + 26, ly = g.y0 + 18;
+    text(lx, ly + 4, 14, sec.n + ' D' + sec.dia, 'TEXT');
+    text(lx, ly + 28, 13, 'D' + tie.dia + ' @ ' + tie.s, 'TEXT');
+    text(lx, ly + 50, 11.5, 'cover = ' + g.cover, 'TEXT');
+    text(lx, ly + 68, 11.5, 'As = ' + fmt(sec.As, 0) + ' mm2', 'TEXT');
+    text(lx, ly + 86, 11.5, 'b x h = ' + g.b + ' x ' + g.h, 'TEXT');
+    text(g.x0, 24, 14, title, 'TEXT');
     return '0\nSECTION\n2\nENTITIES\n' + L.join('\n') + '\n0\nENDSEC\n0\nEOF\n';
   }
 
@@ -1097,10 +1093,10 @@
     h += '<div class="detail-wrap">';
     h += '<div class="dwg">' + sectionSVG(sec, tie, title) + '</div>';
     h += '<div class="sch">';
-    h += '<table class="calc"><thead><tr><th>العلامة</th><th>العدد</th><th>القطر</th><th>الشكل</th>' +
+    h += '<table class="calc"><thead><tr><th>العلامة</th><th>العدد</th><th>القطر (مم)</th><th>الشكل</th>' +
          '<th>الطول/سيخ (م)</th><th>الوزن (كجم)</th></tr></thead><tbody>';
     sch.rows.forEach(function (row) {
-      h += '<tr><td>' + row.mark + '</td><td class="f">' + row.count + '</td><td class="f">Ø' + row.dia + '</td>' +
+      h += '<tr><td>' + row.mark + '</td><td class="f">' + row.count + '</td><td class="f">' + row.dia + '</td>' +
            '<td>' + row.shape + '</td><td class="f">' + fmt(row.lenEach, 2) + '</td><td class="f">' + fmt(row.weight, 1) + '</td></tr>';
     });
     h += '</tbody></table>';
