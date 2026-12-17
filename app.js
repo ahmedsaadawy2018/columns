@@ -589,10 +589,49 @@
              steelPerM3: (longRow.weight + tieRow.weight) / (sec.b * sec.h * lu / 1e9) };
   }
 
+
+  /* ============================================================
+     تحقق من قطاع وتسليح محددين تحت أحمال محددة (بدون إعادة تصميم)
+     ============================================================ */
+  function checkLayout(inp, sec, code) {
+    var b = inp.b, h = inp.h, fy = inp.fy, fcu = inp.fcu;
+    var Pu = inp.Pu * 1000, Mux = inp.Mux * 1e6, Muy = inp.Muy * 1e6, Ag = b * h;
+    if (code === 'ACI') {
+      var fc = inp.fcp || 0.8 * fcu, mat = matACI(fc, fy);
+      var Po = 0.85 * fc * (Ag - sec.As) + fy * sec.As, capAx = 0.80 * 0.65 * Po;
+      var surf = surface(sec, mat, 15, 30);
+      var cap = momentCapacityAt(surf, Pu, { mx: Mux, my: Muy });
+      var util = Math.max(Pu / capAx, cap ? Math.hypot(Mux, Muy) / cap.M : 9);
+      var steelOk = sec.As >= 0.01 * Ag && sec.As <= 0.08 * Ag;
+      return { code: 'ACI', util: util, capAx: capAx, capM: cap ? cap.M : 0,
+               reason: !steelOk ? 'steel' : (Pu > capAx ? 'axial' : 'moment'),
+               steelOk: steelOk,
+               ok: util <= 1.0 && Pu <= capAx && steelOk };
+    }
+    var eMinX = Math.max(0.05 * h, 20), eMinY = Math.max(0.05 * b, 20);
+    var MuxD = Mux > 1e-6 ? Math.max(Mux, Pu * eMinX) : 0;
+    var MuyD = Muy > 1e-6 ? Math.max(Muy, Pu * eMinY) : 0;
+    if (Mux <= 1e-6 && Muy <= 1e-6) {
+      if (h <= b) { MuxD = Pu * eMinX; MuyD = 0; } else { MuyD = Pu * eMinY; MuxD = 0; }
+    }
+    var etG = Math.max(Pu > 0 ? MuxD / (Pu * h) : 0, Pu > 0 ? MuyD / (Pu * b) : 0);
+    var m2 = matECP(fcu, fy, etG);
+    var capAx2 = 0.35 * fcu * (Ag - sec.As) + 0.67 * fy * sec.As;
+    var surf2 = surface(sec, m2, 15, 30);
+    var cap2 = momentCapacityAt(surf2, Pu, { mx: MuxD, my: MuyD });
+    var util2 = Math.max(Pu / capAx2, cap2 ? Math.hypot(MuxD, MuyD) / cap2.M : 9);
+    var muMax = (inp.colType === 'corner' ? 0.06 : (inp.colType === 'edge' ? 0.05 : 0.04));
+    var steelOk2 = sec.As >= 0.008 * Ag && sec.As <= muMax * Ag;
+    return { code: 'ECP', util: util2, capAx: capAx2, capM: cap2 ? cap2.M : 0,
+             reason: !steelOk2 ? 'steel' : (Pu > capAx2 ? 'axial' : 'moment'),
+             steelOk: steelOk2,
+             ok: util2 <= 1.0 && Pu <= capAx2 && steelOk2 };
+  }
+
   var api = {
     ES: ES, makeSection: makeSection, surface: surface, momentCapacityAt: momentCapacityAt,
     matACI: matACI, matECP: matECP, phiACI: phiACI, uniaxialCurve: uniaxialCurve,
-    aciDesign: aciDesign, ecpDesign: ecpDesign, barSchedule: barSchedule, minClearSpacing: minClearSpacing,
+    aciDesign: aciDesign, ecpDesign: ecpDesign, checkLayout: checkLayout, barSchedule: barSchedule, minClearSpacing: minClearSpacing,
     maxBarSpacing: maxBarSpacing, pointAt: pointAt
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -604,7 +643,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = '15';
+  var VERSION = '16';
   var E = window.Engine;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -918,7 +957,11 @@
       h += '<div class="det-block"><div class="det-title">' + row[0] + ' — ' + rr.layout.n + ' Ø' + rr.layout.dia +
            ' , كانات Ø' + rr.tie.dia + ' @ ' + fmt(rr.tie.s, 0) + '</div>';
       h += '<div class="det-dwg">' + sectionSVG(rr.layout, rr.tie,
-           'COLUMN SECTION  ' + inp.b + 'x' + inp.h + '  -  ' + row[2]) + '</div>';
+           'COLUMN SECTION  ' + inp.b + 'x' + inp.h + '  -  ' + row[2],
+           { incomplete: !!rr.incomplete, code: row[2] }) + '</div>';
+      h += '<div class="det-flag' + (rr.incomplete ? ' bad' : '') + '">' +
+           (rr.incomplete ? 'غير مكتمل — الفحص ناقص، مش للتنفيذ' : 'شيت مساعد — مش للتنفيذ') +
+           ' · PRELIMINARY - NOT FOR CONSTRUCTION</div>';
       h += schedHTML(sch2);
       h += '<div class="small">إجمالي ' + fmt(sch2.totalWeight, 1) + ' كجم — ' + fmt(sch2.steelPerM3, 0) +
            ' كجم/م³. طول السيخ = ارتفاع الدور + ' + sch2.lap + 'db تراكب (فرضية)، الكانة = محيط + خطافين ' +
@@ -944,7 +987,7 @@
      ============================================================ */
   function geom(sec, tie) {
     var b = sec.b, h = sec.h, cover = sec.cover, db = sec.dia, dt = tie.dia;
-    var ML = 105, MR = 190, MT = 78, MB = 115;
+    var ML = 105, MR = 190, MT = 78, MB = 152;
     var g = { b: b, h: h, cover: cover, db: db, dt: dt,
               x0: ML, y0: MT, W: b + ML + MR, H: h + MT + MB,
               bars: sec.bars.map(function (p) { return { x: ML + p.x, y: MT + (h - p.y), A: p.A }; }),
@@ -953,8 +996,9 @@
     return g;
   }
 
-  function sectionSVG(sec, tie, title) {
+  function sectionSVG(sec, tie, title, meta) {
     var g = geom(sec, tie);
+    meta = meta || {};
     var f = 'font-family="Arial,Helvetica,sans-serif"';
     var s = [];
     s.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + g.W + ' ' + g.H +
@@ -1001,13 +1045,35 @@
     callout(ly + 46, 'cover = ' + g.cover, '#444', false, 11.5);
     callout(ly + 64, 'As = ' + fmt(sec.As, 0) + ' mm²', '#444', false, 11.5);
     callout(ly + 82, 'b × h = ' + g.b + ' × ' + g.h, '#444', false, 11.5);
+    /* إطار الرسم + لافتة تنبيه جوّه الإطار */
+    s.push('<rect x="2" y="2" width="' + (g.W - 4) + '" height="' + (g.H - 4) +
+           '" fill="none" stroke="#111" stroke-width="1.4"/>');
+    s.push('<line x1="2" y1="' + (g.H - 62) + '" x2="' + (g.W - 2) + '" y2="' + (g.H - 62) +
+           '" stroke="#111" stroke-width="0.8"/>');
+    var cx = g.W / 2;
+    var y1 = g.H - 46, y2 = g.H - 28, y3 = g.H - 11;
+    if (meta.incomplete) {
+      s.push('<text x="' + cx + '" y="' + y1 + '" text-anchor="middle" direction="rtl" ' + f +
+             ' font-size="12.5" font-weight="bold" fill="#b91c1c">' +
+             'غير مكتمل — الفحص مش كامل، مينفعش يتنفّذ على كده</text>');
+      s.push('<text x="' + cx + '" y="' + y2 + '" text-anchor="middle" direction="rtl" ' + f +
+             ' font-size="12" fill="#111">شيت مساعد — لازم مراجعة مهندس قبل التنفيذ</text>');
+      s.push('<text x="' + cx + '" y="' + y3 + '" text-anchor="middle" ' + f +
+             ' font-size="10" fill="#333">INCOMPLETE CHECK - NOT FOR CONSTRUCTION - ENGINEER MUST REVIEW</text>');
+    } else {
+      s.push('<text x="' + cx + '" y="' + y2 + '" text-anchor="middle" direction="rtl" ' + f +
+             ' font-size="12.5" font-weight="bold" fill="#111">شيت مساعد — لازم مراجعة مهندس قبل التنفيذ</text>');
+      s.push('<text x="' + cx + '" y="' + y3 + '" text-anchor="middle" ' + f +
+             ' font-size="10.5" fill="#333">PRELIMINARY - NOT FOR CONSTRUCTION - ENGINEER MUST REVIEW</text>');
+    }
     s.push('</svg>');
     return s.join('');
   }
 
   /* ---------- DXF (R12 ASCII) ---------- */
-  function sectionDXF(sec, tie, title) {
+  function sectionDXF(sec, tie, title, meta) {
     var g = geom(sec, tie);
+    meta = meta || {};
     var L = [];
     function line(x1, y1, x2, y2, layer) {
       L.push('0\nLINE\n8\n' + layer + '\n10\n' + x1.toFixed(2) + '\n20\n' + (g.H - y1).toFixed(2) +
@@ -1060,9 +1126,18 @@
     callout(ly + 62, 'As = ' + fmt(sec.As, 0) + ' mm2', 10);
     callout(ly + 80, 'b x h = ' + g.b + ' x ' + g.h, 10);
     text(g.x0, 24, 14, title, 'TEXT');
+    /* إطار + لافتة تنبيه باللاتيني (DXF R12 مابيشيلش عربي) */
+    line(2, 2, g.W - 2, 2, 'FRAME');
+    line(g.W - 2, 2, g.W - 2, g.H - 2, 'FRAME');
+    line(g.W - 2, g.H - 2, 2, g.H - 2, 'FRAME');
+    line(2, g.H - 2, 2, 2, 'FRAME');
+    line(2, g.H - 62, g.W - 2, g.H - 62, 'FRAME');
+    text(g.W / 2 - 150, g.H - 42, 12,
+         meta.incomplete ? 'INCOMPLETE CHECK - NOT FOR CONSTRUCTION' : 'PRELIMINARY - NOT FOR CONSTRUCTION', 'TEXT');
+    text(g.W / 2 - 150, g.H - 22, 10, 'DESIGN AID - ENGINEER MUST REVIEW', 'TEXT');
 
     /* الهيدر + الجداول: وحدات مم + طبقات معرّفة، عشان الملف يفتح نضيف في أوتوكاد وريفيت */
-    var layers = [['SECTION', 7], ['TIES', 4], ['BARS', 1], ['DIM', 8], ['TEXT', 3]];
+    var layers = [['SECTION', 7], ['TIES', 4], ['BARS', 1], ['DIM', 8], ['TEXT', 3], ['FRAME', 7]];
     var head = '0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n' +
                '9\n$MEASUREMENT\n70\n1\n9\n$EXTMIN\n10\n0.0\n20\n0.0\n30\n0.0\n' +
                '9\n$EXTMAX\n10\n' + g.W.toFixed(2) + '\n20\n' + g.H.toFixed(2) + '\n30\n0.0\n0\nENDSEC\n';
@@ -1123,18 +1198,24 @@
     var code = state.detailCode;
     var r = code === 'ECP' ? state.ecp : state.aci;
     var inp = state.inp;
-    if (!r || r.failed) return '';
+    if (!r) return '';
+    if (r.failed) {
+      return '<section class="card" id="details"><h2><span class="n">4</span> تفاصيل التسليح</h2>' +
+        '<div class="note bad"><b>مفيش تصدير للكود ده.</b> القطاع مش كافي على الأحمال دي بالحد الأقصى ' +
+        'المسموح من الحديد، فمفيش تسليح يتعرض ولا يتنزّل. كبّر القطاع أو قلّل الحمل واحسب تاني.</div></section>';
+    }
     var tie = r.tie, sec = r.layout;
     var sch = E.barSchedule(sec, tie, inp.lu, {});
     var g = geom(sec, tie);
     var title = 'COLUMN SECTION  ' + inp.b + 'x' + inp.h + '  -  ' + (code === 'ECP' ? 'ECP 203' : 'ACI 318');
+    var meta = { incomplete: !!r.incomplete, code: code };
     var h = '<section class="card" id="details">';
     h += '<h2><span class="n">4</span> تفاصيل التسليح</h2>';
     h += '<div class="seg" id="detailSeg" style="max-width:320px">' +
          '<button type="button" class="' + (code === 'ECP' ? 'on' : '') + '" data-v="ECP">ECP 203</button>' +
          '<button type="button" class="' + (code === 'ACI' ? 'on' : '') + '" data-v="ACI">ACI 318</button></div>';
     h += '<div class="detail-wrap">';
-    h += '<div class="dwg">' + sectionSVG(sec, tie, title) + '<div class="det-cap">قطاع في العمود — الأبعاد والأقطار بالمم، الكانة Ø' + tie.dia + ' @ ' + fmt(tie.s, 0) + ' مم، الغطاء ' + inp.cover + ' مم.</div></div>';
+    h += '<div class="dwg">' + sectionSVG(sec, tie, title, meta) + '<div class="det-cap">قطاع في العمود — الأبعاد والأقطار بالمم، الكانة Ø' + tie.dia + ' @ ' + fmt(tie.s, 0) + ' مم، الغطاء ' + inp.cover + ' مم.</div></div>';
     h += '<div class="sch">';
     h += schedHTML(sch);
     h += '<div class="kv"><span class="k">إجمالي وزن الحديد</span><span class="v">' + L(fmt(sch.totalWeight, 1)) + ' كجم</span></div>';
@@ -1148,7 +1229,7 @@
     h += '<div class="small" style="margin-top:6px">ملف DXF بوحدات مم، وفيه طبقات SECTION و TIES و BARS و DIM و TEXT، ويفتح في أوتوكاد وريفيت.</div>';
     h += '</div></div></section>';
     /* خزّن البيانات للتنزيل */
-    detailsHTML.data = { sec: sec, tie: tie, g: g, title: title, code: code };
+    detailsHTML.data = { sec: sec, tie: tie, g: g, title: title, code: code, meta: meta };
     return h;
   }
 
@@ -1185,20 +1266,21 @@
       last.detailCode = b.dataset.v;
       renderDetails();
     });
+    if (!$('dlSvg')) return;
     $('dlSvg').addEventListener('click', function () {
       var d = detailsHTML.data;
       download('column-section-' + d.code + '.svg', 'image/svg+xml',
-               sectionSVG(d.sec, d.tie, d.title));
+               sectionSVG(d.sec, d.tie, d.title, d.meta));
     });
     $('dlPng').addEventListener('click', function () {
       var d = detailsHTML.data;
-      svgToPng(sectionSVG(d.sec, d.tie, d.title), d.g.W, d.g.H,
+      svgToPng(sectionSVG(d.sec, d.tie, d.title, d.meta), d.g.W, d.g.H,
                'column-section-' + d.code + '.png');
     });
     $('dlDxf').addEventListener('click', function () {
       var d = detailsHTML.data;
       download('column-section-' + d.code + '.dxf', 'application/dxf',
-               sectionDXF(d.sec, d.tie, d.title));
+               sectionDXF(d.sec, d.tie, d.title, d.meta));
     });
   }
 
@@ -1344,7 +1426,46 @@
     var base = Object.assign({}, inp, { Pu: Math.abs(r.P), Mux: Math.abs(Mx), Muy: Math.abs(My) });
     var a = E.aciDesign(base), e = E.ecpDesign(base);
     return { ecp: e.failed ? 9 : e.utilization, aci: a.failed ? 9 : a.utilization,
+             ecpFail: !!e.failed, aciFail: !!a.failed,
              Mx: Math.abs(Mx), My: Math.abs(My), Pu: Math.abs(r.P) };
+  }
+  function utilCell(u, fail) {
+    if (fail) return '<span class="fail">✗ مش كافي</span>';
+    return L(fmt(u, 2));
+  }
+
+  function etApplyRow(row, code, ci) {
+    var u = etEval(readInputs(), row, ET.map);
+    $('Pu').value = Math.round(u.Pu);
+    $('Mux').value = Math.round(u.Mx * 10) / 10;
+    $('Muy').value = Math.round(u.My * 10) / 10;
+    ET.applied = { ci: ci, col: ET.cols[ci].name, combo: row.combo || '—',
+                   sta: row.sta === null ? 0 : row.sta, map: ET.map, code: code };
+    calculate();
+    renderEtabs();
+    $('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  /* تحقق من نفس القطاع والتسليح على كل تركيبات العمود المختار */
+  function etVerify(ci) {
+    if (!ET.applied || ET.applied.ci !== ci || !last) return null;
+    var rows = ET.cols[ci].rows, inp = last.inp;
+    var out = { n: rows.length, ECP: { max: -1, row: null, fails: 0, ok: true, reason: 'moment' },
+                ACI: { max: -1, row: null, fails: 0, ok: true, reason: 'moment' } };
+    rows.forEach(function (r) {
+      var Mx = ET.applied.map === 'M3x' ? r.M3 : r.M2;
+      var My = ET.applied.map === 'M3x' ? r.M2 : r.M3;
+      var base = Object.assign({}, inp, { Pu: Math.abs(r.P), Mux: Math.abs(Mx), Muy: Math.abs(My) });
+      [['ECP', last.ecp], ['ACI', last.aci]].forEach(function (pair) {
+        var sec = pair[1] && pair[1].layout;
+        if (!sec) return;
+        var res = E.checkLayout(base, sec, pair[0]);
+        var o = out[pair[0]];
+        if (res.util > o.max) { o.max = res.util; o.row = r; o.reason = res.reason; }
+        if (!res.ok) { o.fails++; o.ok = false; }
+      });
+    });
+    return out;
   }
 
   function renderEtabs() {
@@ -1355,15 +1476,25 @@
     var opts = ET.cols.map(function (c, i) { return '<option value="' + i + '">' + c.name + '</option>'; }).join('');
     var ci = ET.selCol || 0;
     var rows = ET.cols[ci].rows.slice();
-    var mapped = ET.rows.map(function () { return 0; });
-    var evald = rows.map(function (r) {
-      var u = etEval(inp, r, ET.map);
-      return { r: r, u: u, worst: Math.max(u.ecp, u.aci) };
-    });
-    evald.sort(function (a, b) { return b.worst - a.worst; });
-    var gov = evald[0];
-    ET.gov = gov;
-    var show = evald.slice(0, 20);
+    var evald = rows.map(function (r) { return { r: r, u: etEval(inp, r, ET.map) }; });
+    function key(u, code) {
+      var fail = code === 'ecp' ? u.ecpFail : u.aciFail;
+      var v = code === 'ecp' ? u.ecp : u.aci;
+      return fail ? 100 + u.Pu / 1e6 : v;
+    }
+    var govE = evald.slice().sort(function (a, b) { return key(b.u, 'ecp') - key(a.u, 'ecp'); })[0];
+    var govA = evald.slice().sort(function (a, b) { return key(b.u, 'aci') - key(a.u, 'aci'); })[0];
+    var same = (govE.r === govA.r);
+    ET.gov = govE; ET.govA = govA;
+    var show = evald.slice().sort(function (a, b) {
+      return Math.max(b.u.ecp, b.u.aci) - Math.max(a.u.ecp, a.u.aci);
+    }).slice(0, 20);
+    function tag(e2) {
+      var t = '';
+      if (e2 === govE) t += ' ← حاكمة ECP';
+      if (e2 === govA) t += ' ← حاكمة ACI';
+      return t;
+    }
     var h = '';
     h += '<div class="kv"><span class="k">الملف اتقري</span><span class="v">' + L(fmt(ET.rows.length, 0)) +
          ' سطر · ' + L(fmt(ET.cols.length, 0)) + ' عمود · وحدات: ' + L(ET.units.text) + '</span></div>';
@@ -1379,28 +1510,56 @@
       h += '<div class="sgh">' + t + '</div>';
     });
     show.forEach(function (e2) {
-      var isGov = e2 === gov;
-      var g = isGov ? ' govc' : '';
-      h += '<div class="sgc' + g + '" data-l="التركيبة">' + (e2.r.combo || '—') + (isGov ? ' ← الحاكمة' : '') + '</div>' +
+      var g = (e2 === govE || e2 === govA) ? ' govc' : '';
+      h += '<div class="sgc' + g + '" data-l="التركيبة">' + (e2.r.combo || '—') + tag(e2) + '</div>' +
            '<div class="sgc f' + g + '" data-l="Station (مم)">' + L(fmt(e2.r.sta === null ? 0 : e2.r.sta, 0)) + '</div>' +
            '<div class="sgc f' + g + '" data-l="P (kN)">' + L(fmt(e2.u.Pu, 0)) + '</div>' +
            '<div class="sgc f' + g + '" data-l="M2 (kN·m)">' + L(fmt(e2.u.My, 0)) + '</div>' +
            '<div class="sgc f' + g + '" data-l="M3 (kN·m)">' + L(fmt(e2.u.Mx, 0)) + '</div>' +
-           '<div class="sgc f' + g + '" data-l="ECP">' + L(fmt(e2.u.ecp, 2)) + '</div>' +
-           '<div class="sgc f' + g + '" data-l="ACI">' + L(fmt(e2.u.aci, 2)) + '</div>';
+           '<div class="sgc f' + g + '" data-l="ECP">' + utilCell(e2.u.ecp, e2.u.ecpFail) + '</div>' +
+           '<div class="sgc f' + g + '" data-l="ACI">' + utilCell(e2.u.aci, e2.u.aciFail) + '</div>';
     });
     h += '</div>';
     if (evald.length > show.length) {
-      h += '<div class="small">بيعرض أعلى ' + show.length + ' تركيبة من أصل ' + evald.length +
-           ' (المرتبة بالاستغلال).</div>';
+      h += '<div class="small">بيعرض أعلى ' + show.length + ' تركيبة من أصل ' + evald.length + '.</div>';
     }
-    h += '<div class="note">الحاكمة: <b>' + (gov.r.combo || '—') + '</b> عند Station ' +
-         L(fmt(gov.r.sta === null ? 0 : gov.r.sta, 0)) + ' — ' + L('Pu = ' + fmt(gov.u.Pu, 0) + ' kN') + ' ، ' +
-         L('Mux = ' + fmt(gov.u.Mx, 0) + ' kN·m') + ' ، ' + L('Muy = ' + fmt(gov.u.My, 0) + ' kN·m') +
-         '. الاستغلال: ECP ' + L(fmt(gov.u.ecp, 2)) + ' / ACI ' + L(fmt(gov.u.aci, 2)) +
-         '. الترتيب بيتم بحساب التصميم لكل تركيبة، مش بأكبر حمل محوري لوحده.</div>';
-    h += '<div class="actions" style="margin-top:8px"><button type="button" class="btn" id="etApply">' +
-         'استخدم الحمل الحاكم ده</button></div>';
+    function govLine(g, code, key) {
+      var failed = key === 'ecp' ? g.u.ecpFail : g.u.aciFail;
+      return '<b>' + code + ':</b> الحاكمة <b>' + (g.r.combo || '—') + '</b> عند Station ' +
+        L(fmt(g.r.sta === null ? 0 : g.r.sta, 0)) + ' — ' + L('Pu = ' + fmt(g.u.Pu, 0) + ' kN') + ' ، ' +
+        L('Mux = ' + fmt(g.u.Mx, 0) + ' kN·m') + ' ، ' + L('Muy = ' + fmt(g.u.My, 0) + ' kN·m') +
+        (failed ? ' — <b>القطاع الحالي مش كافي للتركيبة دي</b>'
+                : ' — استغلال ' + L(fmt(key === 'ecp' ? g.u.ecp : g.u.aci, 2)));
+    }
+    h += '<div class="note">' + govLine(govE, 'ECP 203', 'ecp') + '<br>' + govLine(govA, 'ACI 318', 'aci') + '<br>' +
+         (same ? 'التركيبة الحاكمة واحدة للكودين.' :
+          '<b>الكودين بيختاروا تركيبة مختلفة</b> — كل كود بيتحسب على تركيبته، مش واحدة للاتنين. ' +
+          'الترتيب بحساب التصميم لكل تركيبة، مش بأكبر حمل محوري لوحده.') + '</div>';
+    h += '<div class="actions" style="margin-top:8px">' +
+         '<button type="button" class="btn" id="etApplyE">استخدم حاكمة ECP</button>' +
+         '<button type="button" class="btn ghost" id="etApplyA">استخدم حاكمة ACI</button></div>';
+    if (ET.applied && ET.applied.ci === ci) {
+      var v = etVerify(ci);
+      if (v) {
+        h += '<div class="note ' + ((v.ECP.ok && v.ACI.ok) ? '' : 'bad') + '"><b>تحقق على كل التركيبات</b> ' +
+             '(' + L(fmt(v.n, 0)) + ' تركيبة) بنفس القطاع والتسليح اللي اتحسب:';
+        ['ECP', 'ACI'].forEach(function (c) {
+          var o = v[c];
+          var rr2 = c === 'ECP' ? last.ecp : last.aci;
+          var sec = rr2 && rr2.layout;
+          h += '<br>' + c + ': تسليح ' + (sec ? (sec.n + ' Ø' + sec.dia) : '—') +
+               (rr2 && rr2.failed ? ' (التصميم نفسه مش ناجح بالقطاع الحالي)' : '') + ' — ' +
+               (o.reason === 'axial' ? 'حمل محوري أكبر من مقاومة القطاع'
+                 : o.reason === 'steel' ? 'التسليح المطلوب بره حدود الكود'
+                 : 'أعلى استغلال ' + L(fmt(o.max, 2))) +
+               (o.row ? ' في ' + (o.row.combo || '—') + ' (Station ' + L(fmt(o.row.sta === null ? 0 : o.row.sta, 0)) + ')' : '') +
+               ' — ' + (o.ok ? '<b style="color:#0f766e">كافي على كل التركيبات</b>'
+                             : '<b style="color:#b91c1c">مش كافي في ' + L(fmt(o.fails, 0)) + ' تركيبة</b>');
+        });
+        h += '<br><span class="small">التسليح المحسوب مبني على التركيبة اللي انت طبّقتها (' + ET.applied.code +
+             ': ' + (ET.applied.combo || '—') + '). لو فيه تركيبة تانية أعلى، كبّر القطاع أو التسليح.</span></div>';
+      }
+    }
     if (ET.warnings.length) {
       h += '<div class="note warn"><b>راجع دي:</b><ul class="tight">' +
            ET.warnings.map(function (w) { return '<li>' + w + '</li>'; }).join('') + '</ul></div>';
@@ -1410,15 +1569,8 @@
     $('etCol').value = String(ci);
     $('etCol').addEventListener('change', function () { ET.selCol = parseInt(this.value, 10) || 0; renderEtabs(); });
     $('etMap').addEventListener('change', function () { ET.map = this.value; renderEtabs(); });
-    $('etApply').addEventListener('click', function () {
-      $('Pu').value = Math.round(gov.u.Pu);
-      $('Mux').value = Math.round(gov.u.Mx * 10) / 10;
-      $('Muy').value = Math.round(gov.u.My * 10) / 10;
-      ET.applied = { col: ET.cols[ci].name, combo: gov.r.combo || '—',
-                     sta: gov.r.sta === null ? 0 : gov.r.sta, map: ET.map };
-      calculate();
-      $('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
+    $('etApplyE').addEventListener('click', function () { etApplyRow(govE.r, 'ECP', ci); });
+    $('etApplyA').addEventListener('click', function () { etApplyRow(govA.r, 'ACI', ci); });
   }
 
   function loadEtabs(text) {
